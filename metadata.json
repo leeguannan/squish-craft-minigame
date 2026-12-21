@@ -1,0 +1,6 @@
+{
+  "name": "捏捏工坊 · 产品与架构指令台",
+  "description": "面向微信小游戏《捏捏工坊》的产品需求文档（PRD）、物理音频技术架构规范、可扩展SKU蓝图、Agent任务派发与阶段审核工作台。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
