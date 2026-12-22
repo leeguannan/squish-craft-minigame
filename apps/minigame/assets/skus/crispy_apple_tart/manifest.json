@@ -1,0 +1,30 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "crispy_apple_tart",
+  "index": 6,
+  "name": "脆皮苹果派",
+  "englishLabel": "APPLE PIE",
+  "stampText": "焦糖",
+  "category": "crispy",
+  "monetizationTier": "share_or_ad",
+  "bagStyle": { "widthRatio": 0.8, "heightRatio": 0.58, "sealPattern": "serrated_clear", "wrinkleIntensity": 0.86 },
+  "physics": {
+    "hasCrust": true,
+    "crustShardCount": 68,
+    "crustFractureThreshold": 0.4,
+    "viscosity": 0.42,
+    "elasticity": 0.28,
+    "reboundHalfLifeSec": 2.2,
+    "stretchCohesion": 0.55,
+    "colorMixRate": 0.5
+  },
+  "particles": { "type": "cinnamon_sugar", "label": "肉桂糖粒", "count": 90, "radiusPx": 3, "drag": 0.74 },
+  "audio": { "bagProfile": "opp_crisp_v1", "crustPool": "pastry_crumble", "coreProfile": "jam_squelch" },
+  "guidance": {
+    "initial": "压碎焦糖酥壳，挤出苹果肉桂馅",
+    "cracked": "顺着果酱慢慢揉推",
+    "kneading": "双指轻轻拉长，把糖粒揉进果馅",
+    "mastered": "酥皮、果肉与肉桂已融合，随时重捏复原"
+  },
+  "bundleBudgetKb": 240
+}

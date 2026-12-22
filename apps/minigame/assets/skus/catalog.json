@@ -1,0 +1,19 @@
+{
+  "schemaVersion": "1.0.0",
+  "milestone": "M0",
+  "mainPackageSkuIds": ["salted_egg_lava", "pure_milk_brick"],
+  "items": [
+    { "id": "salted_egg_lava", "index": 1, "category": "crispy", "entry": "skus/salted_egg_lava/manifest.json", "placement": "main" },
+    { "id": "sea_salt_mint_choco", "index": 2, "category": "crispy", "entry": "skus/sea_salt_mint_choco/manifest.json", "placement": "subpackage" },
+    { "id": "butter_pineapple_bun", "index": 3, "category": "crispy", "entry": "skus/butter_pineapple_bun/manifest.json", "placement": "subpackage" },
+    { "id": "lava_fried_egg", "index": 4, "category": "crispy", "entry": "skus/lava_fried_egg/manifest.json", "placement": "subpackage" },
+    { "id": "pistachio_donut", "index": 5, "category": "crispy", "entry": "skus/pistachio_donut/manifest.json", "placement": "subpackage" },
+    { "id": "crispy_apple_tart", "index": 6, "category": "crispy", "entry": "skus/crispy_apple_tart/manifest.json", "placement": "subpackage" },
+    { "id": "pure_milk_brick", "index": 8, "category": "creamy", "entry": "skus/pure_milk_brick/manifest.json", "placement": "main" },
+    { "id": "red_bean_mochi", "index": 9, "category": "creamy", "entry": "skus/red_bean_mochi/manifest.json", "placement": "subpackage" },
+    { "id": "lava_roast_potato", "index": 15, "category": "fruity", "entry": "skus/lava_roast_potato/manifest.json", "placement": "subpackage" },
+    { "id": "roasted_chestnut", "index": 18, "category": "fruity", "entry": "skus/roasted_chestnut/manifest.json", "placement": "subpackage" },
+    { "id": "boba_milk_tea", "index": 19, "category": "mixin", "entry": "skus/boba_milk_tea/manifest.json", "placement": "subpackage" },
+    { "id": "mint_raw_choco", "index": 24, "category": "mixin", "entry": "skus/mint_raw_choco/manifest.json", "placement": "subpackage" }
+  ]
+}

@@ -1,0 +1,162 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://squishcraft.local/schemas/sku-manifest-1.0.0.json",
+  "title": "SquishCraft SKU Manifest",
+  "description": "Data-driven contract for every squishy SKU. Runtime mirror: packages/sku-schema/src/validate.ts.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "id",
+    "index",
+    "name",
+    "englishLabel",
+    "stampText",
+    "category",
+    "monetizationTier",
+    "bagStyle",
+    "physics",
+    "particles",
+    "audio",
+    "guidance",
+    "bundleBudgetKb"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "1.0.0" },
+    "id": { "$ref": "#/$defs/id" },
+    "index": { "type": "integer", "minimum": 1, "maximum": 999 },
+    "name": { "type": "string", "minLength": 1, "maxLength": 24 },
+    "englishLabel": { "$ref": "#/$defs/englishLabel" },
+    "stampText": { "type": "string", "minLength": 1, "maxLength": 12 },
+    "category": { "enum": ["crispy", "creamy", "fruity", "mixin"] },
+    "monetizationTier": { "enum": ["free", "rewarded_ad", "share_or_ad"] },
+    "bagStyle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["widthRatio", "heightRatio", "sealPattern", "wrinkleIntensity"],
+      "properties": {
+        "widthRatio": { "type": "number", "minimum": 0.2, "maximum": 1.5 },
+        "heightRatio": { "type": "number", "minimum": 0.2, "maximum": 1.5 },
+        "sealPattern": { "enum": ["serrated_clear", "smooth_clear", "heat_sealed", "rippled_vacuum"] },
+        "wrinkleIntensity": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "physics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "hasCrust",
+        "crustShardCount",
+        "crustFractureThreshold",
+        "viscosity",
+        "elasticity",
+        "reboundHalfLifeSec",
+        "stretchCohesion",
+        "colorMixRate"
+      ],
+      "properties": {
+        "hasCrust": { "type": "boolean" },
+        "crustShardCount": { "type": "integer", "minimum": 0, "maximum": 84 },
+        "crustFractureThreshold": { "type": "number", "minimum": 0, "maximum": 1 },
+        "viscosity": { "type": "number", "minimum": 0, "maximum": 1 },
+        "elasticity": { "type": "number", "minimum": 0, "maximum": 1 },
+        "reboundHalfLifeSec": { "type": "number", "minimum": 0.2, "maximum": 4 },
+        "stretchCohesion": { "type": "number", "minimum": 0, "maximum": 1 },
+        "colorMixRate": { "type": "number", "minimum": 0, "maximum": 1 }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "hasCrust": { "const": true } }, "required": ["hasCrust"] },
+          "then": {
+            "properties": {
+              "crustShardCount": { "type": "integer", "minimum": 48, "maximum": 84 },
+              "crustFractureThreshold": { "type": "number", "minimum": 0.1, "maximum": 1 }
+            }
+          },
+          "else": {
+            "properties": {
+              "crustShardCount": { "const": 0 },
+              "crustFractureThreshold": { "const": 0 }
+            }
+          }
+        }
+      ]
+    },
+    "particles": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "label", "count", "radiusPx", "drag"],
+      "properties": {
+        "type": { "anyOf": [{ "const": "none" }, { "$ref": "#/$defs/token" }] },
+        "label": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "count": { "type": "integer", "minimum": 0, "maximum": 180 },
+        "radiusPx": { "type": "number", "minimum": 0, "maximum": 24 },
+        "drag": { "type": "number", "minimum": 0, "maximum": 1 }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "count": { "const": 0 } }, "required": ["count"] },
+          "then": {
+            "properties": {
+              "type": { "const": "none" },
+              "radiusPx": { "const": 0 },
+              "drag": { "const": 0 }
+            }
+          },
+          "else": {
+            "properties": {
+              "type": { "not": { "const": "none" } },
+              "radiusPx": { "type": "number", "minimum": 0.5, "maximum": 24 },
+              "drag": { "type": "number", "minimum": 0, "maximum": 1 }
+            }
+          }
+        }
+      ]
+    },
+    "audio": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bagProfile", "crustPool", "coreProfile"],
+      "properties": {
+        "bagProfile": { "$ref": "#/$defs/token" },
+        "crustPool": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/token" }] },
+        "coreProfile": { "$ref": "#/$defs/token" }
+      }
+    },
+    "guidance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["initial", "cracked", "kneading", "mastered"],
+      "properties": {
+        "initial": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "cracked": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "kneading": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "mastered": { "type": "string", "minLength": 1, "maxLength": 48 }
+      }
+    },
+    "bundleBudgetKb": { "type": "integer", "minimum": 32, "maximum": 350 }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "physics": { "properties": { "hasCrust": { "const": true } } } },
+        "required": ["physics"]
+      },
+      "then": {
+        "properties": {
+          "audio": { "properties": { "crustPool": { "$ref": "#/$defs/token" } } }
+        }
+      },
+      "else": {
+        "properties": {
+          "audio": { "properties": { "crustPool": { "type": "null" } } }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$", "maxLength": 48 },
+    "token": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$", "minLength": 1, "maxLength": 48 },
+    "englishLabel": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9 /-]*$", "minLength": 1, "maxLength": 40 }
+  }
+}

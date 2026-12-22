@@ -1,0 +1,30 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "mint_raw_choco",
+  "index": 24,
+  "name": "薄荷生巧",
+  "englishLabel": "MINT CHOCO",
+  "stampText": "丝滑",
+  "category": "mixin",
+  "monetizationTier": "free",
+  "bagStyle": { "widthRatio": 0.72, "heightRatio": 0.52, "sealPattern": "smooth_clear", "wrinkleIntensity": 0.8 },
+  "physics": {
+    "hasCrust": true,
+    "crustShardCount": 72,
+    "crustFractureThreshold": 0.28,
+    "viscosity": 0.64,
+    "elasticity": 0.18,
+    "reboundHalfLifeSec": 3.5,
+    "stretchCohesion": 0.4,
+    "colorMixRate": 0.78
+  },
+  "particles": { "type": "mint_choco_chips", "label": "薄荷方丁与可可碎", "count": 125, "radiusPx": 3.6, "drag": 0.8 },
+  "audio": { "bagProfile": "opp_crisp_v1", "crustPool": "choco_snap", "coreProfile": "silky_paste" },
+  "guidance": {
+    "initial": "压开可可，拌入薄荷",
+    "cracked": "双指向外拉，慢慢松手",
+    "kneading": "指腹打圈，把薄荷丁揉进生巧",
+    "mastered": "已充分混拌，试试再捏一会"
+  },
+  "bundleBudgetKb": 260
+}

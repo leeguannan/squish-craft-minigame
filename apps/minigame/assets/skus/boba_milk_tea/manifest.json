@@ -1,0 +1,30 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "boba_milk_tea",
+  "index": 19,
+  "name": "焦糖珍珠奶茶",
+  "englishLabel": "BOBA MILK TEA",
+  "stampText": "珍珠",
+  "category": "mixin",
+  "monetizationTier": "free",
+  "bagStyle": { "widthRatio": 0.68, "heightRatio": 0.82, "sealPattern": "rippled_vacuum", "wrinkleIntensity": 0.78 },
+  "physics": {
+    "hasCrust": false,
+    "crustShardCount": 0,
+    "crustFractureThreshold": 0,
+    "viscosity": 0.38,
+    "elasticity": 0.46,
+    "reboundHalfLifeSec": 1.6,
+    "stretchCohesion": 0.5,
+    "colorMixRate": 0.62
+  },
+  "particles": { "type": "tapioca_pearls", "label": "黑糖波霸珍珠", "count": 90, "radiusPx": 5.2, "drag": 0.64 },
+  "audio": { "bagProfile": "opp_soft_v1", "crustPool": null, "coreProfile": "boba_roll" },
+  "guidance": {
+    "initial": "把黑糖珍珠推入奶茶漩涡",
+    "cracked": "双指挤压感受颗颗波霸滑动",
+    "kneading": "轻轻揉开茶色，让奶与茶慢慢交融",
+    "mastered": "让珍珠与奶茶充分混拌，随时重捏复原"
+  },
+  "bundleBudgetKb": 240
+}
