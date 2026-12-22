@@ -359,7 +359,8 @@ test('reset is silent and the dispatcher reuses both event objects across frames
   assert.equal(received[0], received[1]);
   const first = received[0];
   assert.ok(first);
-  assert.equal(first.x, 0.35, 'the retained reference is the reusable live event');
+  assert.equal(first.kind, 'single');
+  assert.equal(first.kind === 'single' ? first.x : Number.NaN, 0.35, 'the retained reference is the reusable live event');
   const beforeReset = received.length;
   dispatcher.reset();
   assert.equal(received.length, beforeReset);

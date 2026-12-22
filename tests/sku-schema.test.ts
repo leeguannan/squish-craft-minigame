@@ -279,14 +279,14 @@ test('catalog validation detects duplicate identifiers and invalid entries', () 
   assert.equal(ok.manifests.length, 12);
 
   const duplicateId = rawCatalog.map((manifest) => structuredClone(manifest));
-  duplicateId[1]!.id = duplicateId[0]!.id;
+  (duplicateId[1] as { id: string }).id = duplicateId[0]!.id;
   const duplicateIdResult = validateSkuCatalog(duplicateId);
   assert.equal(duplicateIdResult.valid, false);
   assert.ok(duplicateIdResult.issues.some((issue) => issue.code === 'duplicate_id' && issue.itemIndex === 1));
   assert.equal(duplicateIdResult.manifests.length, 11);
 
   const duplicateIndex = rawCatalog.map((manifest) => structuredClone(manifest));
-  duplicateIndex[2]!.index = duplicateIndex[0]!.index;
+  (duplicateIndex[2] as { index: number }).index = duplicateIndex[0]!.index;
   const duplicateIndexResult = validateSkuCatalog(duplicateIndex);
   assert.ok(duplicateIndexResult.issues.some((issue) => issue.code === 'duplicate_index' && issue.itemIndex === 2));
 
