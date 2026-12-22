@@ -7,7 +7,12 @@
   "stampText": "酥皮",
   "category": "crispy",
   "monetizationTier": "free",
-  "bagStyle": { "widthRatio": 0.8, "heightRatio": 0.66, "sealPattern": "heat_sealed", "wrinkleIntensity": 0.82 },
+  "bagStyle": {
+    "widthRatio": 0.8,
+    "heightRatio": 0.66,
+    "sealPattern": "heat_sealed",
+    "wrinkleIntensity": 0.82
+  },
   "physics": {
     "hasCrust": true,
     "crustShardCount": 72,
@@ -18,13 +23,42 @@
     "stretchCohesion": 0.32,
     "colorMixRate": 0.25
   },
-  "particles": { "type": "pastry_crumbs", "label": "酥皮细屑", "count": 120, "radiusPx": 3.8, "drag": 0.76 },
-  "audio": { "bagProfile": "opp_crisp_v1", "crustPool": "pastry_crumble", "coreProfile": "sponge_rebound" },
+  "particles": {
+    "type": "pastry_crumbs",
+    "label": "酥皮细屑",
+    "count": 120,
+    "radiusPx": 3.8,
+    "drag": 0.76
+  },
+  "audio": {
+    "bagProfile": "opp_crisp_v1",
+    "crustPool": "pastry_crumble",
+    "coreProfile": "sponge_rebound"
+  },
   "guidance": {
     "initial": "捏酥菠萝脆皮，感受黄油融心",
     "cracked": "松手观察慢回弹",
     "kneading": "双指轻压，把酥皮碎揉进软面包",
     "mastered": "面包已揉软回弹，随时重捏复原"
   },
-  "bundleBudgetKb": 255
+  "bundleBudgetKb": 255,
+  "visual": {
+    "bodyColor": "#f7d77d",
+    "coreColor": "#ffc247",
+    "crustColor": "#d59a4a",
+    "crustShadeColor": "#8f5724",
+    "crumbColors": [
+      "#ffe2a0",
+      "#c9873c",
+      "#fff2c9"
+    ],
+    "plasticTint": "#fff9eb",
+    "inkColor": "#5b3218",
+    "stampColor": "#b3412f",
+    "particleAspect": 1.2,
+    "gloss": 0.45,
+    "printTitle": "黄油菠萝包",
+    "printSubtitle": "PINEAPPLE BUN",
+    "sealText": "酥皮"
+  }
 }

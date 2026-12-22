@@ -45,6 +45,25 @@ export interface SkuBagStyle {
   readonly wrinkleIntensity: number;
 }
 
+/** Renderer inputs only; no shader branches on an SKU identifier. */
+export interface SkuVisual {
+  readonly bodyColor: string;
+  readonly coreColor: string;
+  readonly crustColor: string;
+  readonly crustShadeColor: string;
+  readonly crumbColors: readonly [string, string, string];
+  readonly plasticTint: string;
+  readonly inkColor: string;
+  readonly stampColor: string;
+  /** Ink artwork silk-screened onto the film; kept in data for new SKUs. */
+  readonly printTitle: string;
+  readonly printSubtitle: string;
+  readonly sealText: string;
+  /** Width / height of a generic procedural sprinkle. */
+  readonly particleAspect: number;
+  readonly gloss: number;
+}
+
 export interface SkuManifest {
   readonly schemaVersion: typeof SKU_SCHEMA_VERSION;
   readonly id: string;
@@ -55,6 +74,7 @@ export interface SkuManifest {
   readonly category: SkuCategory;
   readonly monetizationTier: MonetizationTier;
   readonly bagStyle: SkuBagStyle;
+  readonly visual: SkuVisual;
   readonly physics: SkuPhysics;
   readonly particles: SkuParticles;
   readonly audio: SkuAudio;
@@ -104,4 +124,14 @@ export const SKU_MANIFEST_LIMITS = Object.freeze({
   heightRatioMax: 1.5,
   wrinkleMin: 0,
   wrinkleMax: 1,
+  particleAspectMin: 0.35,
+  particleAspectMax: 3.2,
+  glossMin: 0,
+  glossMax: 1,
+  printTitleMin: 1,
+  printTitleMax: 18,
+  printSubtitleMin: 1,
+  printSubtitleMax: 28,
+  sealTextMin: 1,
+  sealTextMax: 4,
 });

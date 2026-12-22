@@ -30,9 +30,9 @@ export class DomDebugOverlay {
   private readonly timer: ReturnType<typeof setInterval>;
   private readonly fpsValue: HTMLElement;
   private readonly frameValue: HTMLElement;
+  private readonly stepValue: HTMLElement;
   private readonly drawValue: HTMLElement;
-  private readonly bufferValue: HTMLElement;
-  private readonly audioValue: HTMLElement;
+  private readonly shardValue: HTMLElement;
   private readonly gestureTitle: HTMLElement;
   private readonly gestureDetail: HTMLElement;
   private readonly game: Game;
@@ -48,7 +48,7 @@ export class DomDebugOverlay {
     brand.append(element('span', 'brand__mark', '捏'));
     const brandCopy = element('div');
     brandCopy.append(
-      element('p', 'brand__eyebrow', 'SQUISHCRAFT · M0 PREVIEW'),
+      element('p', 'brand__eyebrow', 'SQUISHCRAFT · M1 LIVE'),
       element('h1', 'brand__title', '捏捏工坊'),
       element('p', 'brand__sub', `${sku.name} ${sku.englishLabel} · ${sku.stampText}`),
     );
@@ -58,14 +58,14 @@ export class DomDebugOverlay {
     const telemetry = element('div', 'telemetry');
     this.fpsValue = telemetryRow(telemetry, 'FPS');
     this.frameValue = telemetryRow(telemetry, 'FRAME');
+    this.stepValue = telemetryRow(telemetry, 'PHYSICS');
     this.drawValue = telemetryRow(telemetry, 'DRAW CALLS');
-    this.bufferValue = telemetryRow(telemetry, 'BUFFER');
-    this.audioValue = telemetryRow(telemetry, 'AUDIO');
+    this.shardValue = telemetryRow(telemetry, 'SHELL');
     top.append(telemetry);
 
     const bottom = element('div', 'hud__bottom');
     const hints = element('div', 'hints');
-    for (const label of ['单指 · 下压 / 拖动', '双指 · 捏合 / 拉伸']) {
+    for (const label of ['单指 · 按压 / 推挤', '双指 · 捏合 / 拉伸']) {
       const hint = element('span', 'hint');
       hint.append(element('span', 'hint__dot'), document.createTextNode(label));
       hints.append(hint);
@@ -93,9 +93,9 @@ export class DomDebugOverlay {
     this.fpsValue.textContent = m.fps > 0 ? m.fps.toFixed(1) : '采样中';
     this.fpsValue.classList.toggle('telemetry__value--good', m.fps >= 58);
     this.frameValue.textContent = m.fps > 0 ? `${m.frameMsAvg.toFixed(2)} ms` : '—';
+    this.stepValue.textContent = m.fps > 0 ? `${m.physicsStepMsAvg.toFixed(2)} ms` : '—';
     this.drawValue.textContent = m.drawCalls > 0 ? `${m.drawCalls} · ${m.triangles} tris` : '—';
-    this.bufferValue.textContent = `${m.drawingBufferWidth}×${m.drawingBufferHeight}`;
-    this.audioValue.textContent = m.audioBackend;
+    this.shardValue.textContent = `${m.shardsDetached} / ${m.shardsTotal}`;
     this.gestureTitle.textContent = m.lastGesture;
     const value = m.lastGesture.includes('双指') ? `scale ${m.gestureValue.toFixed(3)} · v ${m.gestureValueSecondary.toFixed(2)}` : `vx ${m.gestureValue.toFixed(2)} · vy ${m.gestureValueSecondary.toFixed(2)}`;
     this.gestureDetail.textContent = `POINTERS ${m.activePointers} · ${value}`;

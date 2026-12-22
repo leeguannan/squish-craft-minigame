@@ -164,9 +164,12 @@ export class StageRenderer {
     });
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.toneMapping = NoToneMapping;
+    // Game composites the wooden background and the bag into one shared target,
+    // then renders the OPP film and print as an overlay in the same frame.
+    this.renderer.autoClear = false;
+    this.renderer.info.autoReset = false;
     this.renderer.setClearColor(0x2b170d, 1);
     this.applySize(configuration.width, configuration.height, configuration.pixelRatio);
-    this.render();
   }
 
   applySize(cssWidth: number, cssHeight: number, pixelRatio: number): void {
@@ -176,10 +179,11 @@ export class StageRenderer {
     this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(width, height, false);
     this.stage.resize(this.renderer.domElement.width, this.renderer.domElement.height);
-    this.render();
   }
 
+  /** Wood-only frame for standalone diagnostics; the live loop calls BagRenderer.render. */
   render(): void {
+    this.renderer.clear(true, false, false);
     this.renderer.render(this.stage.scene, this.stage.camera);
   }
 

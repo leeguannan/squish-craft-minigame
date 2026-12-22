@@ -9,8 +9,12 @@ import {
   GestureDispatcher,
   type PinchGestureEvent,
   type SingleGestureEvent,
+  type SquishPhysics,
 } from '@squish-craft/physics-core';
-import { DEFAULT_SKU_ID } from '../config/mainCatalog';
+import type { SkuManifest } from '@squish-craft/sku-schema';
+import { DEFAULT_SKU_ID, getMainPackageSku } from '../config/mainCatalog';
+import { PhysicsController } from '../physics/PhysicsController';
+import { BagRenderer, type LocalPoint } from '../render/BagRenderer';
 import { StageRenderer, type StageDiagnostics } from '../render/WoodStage';
 import {
   createRuntimeMetrics,
@@ -28,6 +32,15 @@ import {
 
 const FPS_SAMPLE_WINDOW_MS = 500;
 const MAX_PIXEL_RATIO = 2;
+const MAX_FRAME_DT_SEC = 1 / 30;
+const DEFAULT_FRAME_DT_SEC = 1 / 60;
+const ADAPTIVE_MIN_SCALE = 0.65;
+const ADAPTIVE_STEP = 0.15;
+const ADAPTIVE_FPS_THRESHOLD = 52;
+
+const perfHost = globalThis.performance;
+const perfNow: () => number =
+  perfHost && typeof perfHost.now === 'function' ? () => perfHost.now() : () => Date.now();
 
 export interface GameDiagnostics extends StageDiagnostics {
   readonly target: string;
@@ -36,18 +49,24 @@ export interface GameDiagnostics extends StageDiagnostics {
 }
 
 /**
- * Shared game shell. Its hot path is a single pre-bound rAF callback that
- * renders the procedural stage and updates numeric telemetry in place.
- * Platform calls go exclusively through IPlatformBridge.
+ * Shared game shell for every target. rAF runs one pre-bound callback:
+ * gesture state -> pure physics.step(dt) -> four-layer bag render.
+ * Platform APIs reach this class only through IPlatformBridge.
  */
 export class Game {
   readonly bridge: IPlatformBridge;
   readonly dispatcher = new GestureDispatcher();
   readonly metrics: RuntimeMetrics;
   readonly stageRenderer: StageRenderer;
+  readonly manifest: SkuManifest;
+  readonly physicsController: PhysicsController;
+  readonly physics: SquishPhysics;
+  readonly bagRenderer: BagRenderer;
 
   private readonly viewport: ViewportMetrics;
   private readonly unsubscribers: Array<() => void> = [];
+  private readonly singlePoint: LocalPoint = { x: 0, y: 0 };
+  private readonly vectorPoint: LocalPoint = { x: 0, y: 0 };
   private animationHandle = 0;
   private running = false;
   private disposed = false;
@@ -55,6 +74,10 @@ export class Game {
   private fpsFrames = 0;
   private fpsElapsedMs = 0;
   private fpsWorstMs = 0;
+  private stepMsAccum = 0;
+  private stepMsWorst = 0;
+  private qualityScale = 1;
+  private slowWindows = 0;
 
   constructor(bridge: IPlatformBridge) {
     this.bridge = bridge;
@@ -73,7 +96,23 @@ export class Game {
       diagnostics.renderer,
       diagnostics.maxTextureSize,
     );
+    this.manifest = getMainPackageSku(DEFAULT_SKU_ID);
+    this.physicsController = new PhysicsController(this.manifest);
+    this.physics = this.physicsController.physics;
+    this.bagRenderer = new BagRenderer(
+      this.stageRenderer.renderer,
+      bridge,
+      this.manifest,
+      this.physics,
+    );
+    this.metrics.shardsTotal = this.physics.shardCount;
+    this.metrics.shardsDetached = this.physics.detachedCount;
+    this.metrics.particleCount = this.physics.particleCount;
+    this.metrics.gridColumns = this.physics.nx;
+    this.metrics.gridRows = this.physics.ny;
     this.applyViewport(this.viewport);
+    // Compile every material and validate the full compositing path at boot.
+    this.renderOnce();
     this.unsubscribers.push(
       bridge.onResize(this.handleResize),
       bridge.onVisibilityChange(this.handleVisibility),
@@ -99,6 +138,8 @@ export class Game {
     this.fpsFrames = 0;
     this.fpsElapsedMs = 0;
     this.fpsWorstMs = 0;
+    this.stepMsAccum = 0;
+    this.stepMsWorst = 0;
     this.animationHandle = this.bridge.requestAnimationFrame(this.frame);
   }
 
@@ -108,11 +149,24 @@ export class Game {
     this.metrics.paused = true;
     this.bridge.cancelAnimationFrame(this.animationHandle);
     this.animationHandle = 0;
+    this.clearInteraction();
   }
 
   resume(): void {
     if (this.disposed || this.running) return;
     this.start();
+  }
+
+  /** Re-soften the current SKU without rebuilding renderer resources. */
+  resetSquish(): void {
+    this.dispatcher.reset();
+    this.physicsController.reset();
+    this.metrics.activePointers = 0;
+    this.metrics.lastGesture = GESTURE_LABELS[0]!;
+    this.metrics.gesturePhase = 'idle';
+    this.metrics.gestureValue = 0;
+    this.metrics.gestureValueSecondary = 0;
+    this.metrics.gestureDurationMs = 0;
   }
 
   diagnostics(): GameDiagnostics {
@@ -131,11 +185,12 @@ export class Game {
 
   dispose(): void {
     if (this.disposed) return;
-    this.disposed = true;
     this.pause();
+    this.disposed = true;
     for (let i = 0; i < this.unsubscribers.length; i++) this.unsubscribers[i]!();
     this.unsubscribers.length = 0;
     this.dispatcher.reset();
+    this.bagRenderer.dispose();
     this.stageRenderer.dispose();
     this.metrics.disposed = true;
     this.metrics.activePointers = 0;
@@ -148,31 +203,69 @@ export class Game {
     const rawMs = this.lastFrameMs > 0 ? now - this.lastFrameMs : 0;
     this.lastFrameMs = now;
     const metrics = this.metrics;
+    const dt = rawMs > 0 ? Math.min(rawMs / 1000, MAX_FRAME_DT_SEC) : DEFAULT_FRAME_DT_SEC;
+    const physics = this.physics;
 
-    // M0 has no soft-body solver yet; physics.step(dt) will be wired here.
-    // Everything below is telemetry-in-place plus the single wood-stage draw.
-    this.stageRenderer.render();
-    const info = this.stageRenderer.renderer.info.render;
-    metrics.drawCalls = info.calls;
-    metrics.triangles = info.triangles;
+    this.physicsController.beforeStep(dt);
+    const stepStart = perfNow();
+    physics.step(dt);
+    const stepMs = perfNow() - stepStart;
+    metrics.physicsStepMs = stepMs;
+    metrics.physicsSteps = physics.stepIndex;
+    metrics.physicsVolumeError = physics.volumeError;
+    metrics.shardsDetached = physics.detachedCount;
+
+    this.renderOnce();
     metrics.frameCount++;
     metrics.activePointers = this.dispatcher.activePointerCount;
 
     if (rawMs > 0) {
       this.fpsFrames++;
       this.fpsElapsedMs += rawMs;
+      this.stepMsAccum += stepMs;
       if (rawMs > this.fpsWorstMs) this.fpsWorstMs = rawMs;
+      if (stepMs > this.stepMsWorst) this.stepMsWorst = stepMs;
       if (this.fpsElapsedMs >= FPS_SAMPLE_WINDOW_MS) {
-        metrics.fps = (this.fpsFrames * 1000) / this.fpsElapsedMs;
+        const measuredFps = (this.fpsFrames * 1000) / this.fpsElapsedMs;
+        metrics.fps = measuredFps;
         metrics.frameMsAvg = this.fpsElapsedMs / this.fpsFrames;
         metrics.frameMsMax = this.fpsWorstMs;
+        metrics.physicsStepMsAvg = this.stepMsAccum / this.fpsFrames;
+        metrics.physicsStepMsMax = this.stepMsWorst;
+        metrics.physicsMaxHeightDeviation = physics.getMaxHeightDeviation();
+        if (measuredFps < ADAPTIVE_FPS_THRESHOLD) {
+          this.slowWindows++;
+          if (this.slowWindows >= 2 && this.qualityScale > ADAPTIVE_MIN_SCALE) {
+            this.qualityScale = Math.max(ADAPTIVE_MIN_SCALE, this.qualityScale - ADAPTIVE_STEP);
+            this.slowWindows = 0;
+            this.applyViewport(this.viewport);
+          }
+        } else {
+          this.slowWindows = 0;
+        }
         this.fpsFrames = 0;
         this.fpsElapsedMs = 0;
         this.fpsWorstMs = 0;
+        this.stepMsAccum = 0;
+        this.stepMsWorst = 0;
       }
     }
     this.animationHandle = this.bridge.requestAnimationFrame(this.frame);
   };
+
+  private renderOnce(): void {
+    const renderer = this.stageRenderer.renderer;
+    this.bagRenderer.render(renderer, this.stageRenderer.stage.scene, this.stageRenderer.stage.camera);
+    const info = renderer.info.render;
+    this.metrics.drawCalls = info.calls;
+    this.metrics.triangles = info.triangles;
+  }
+
+  private clearInteraction(): void {
+    this.dispatcher.reset();
+    this.physicsController.clearInputs();
+    this.metrics.activePointers = 0;
+  }
 
   private readonly handlePointer = (sample: PointerInput): void => {
     this.dispatcher.handle(sample);
@@ -186,6 +279,19 @@ export class Game {
     metrics.gestureValue = event.vx;
     metrics.gestureValueSecondary = event.vy;
     metrics.gestureDurationMs = event.durationMs;
+    if (event.phase === 'end' || event.phase === 'cancel') {
+      this.physicsController.applySingle(event.phase, 0, 0, 0, 0);
+      return;
+    }
+    this.bagRenderer.screenToLocal(event.x, event.y, this.singlePoint);
+    this.bagRenderer.screenVectorToLocal(event.vx, event.vy, this.vectorPoint);
+    this.physicsController.applySingle(
+      event.phase,
+      this.singlePoint.x,
+      this.singlePoint.y,
+      this.vectorPoint.x,
+      this.vectorPoint.y,
+    );
   };
 
   private readonly handlePinch = (event: PinchGestureEvent): void => {
@@ -195,6 +301,25 @@ export class Game {
     metrics.gestureValue = event.scale;
     metrics.gestureValueSecondary = event.velocity;
     metrics.gestureDurationMs = event.durationMs;
+    if (event.phase === 'end' || event.phase === 'cancel') {
+      this.physicsController.applyPinch(event.phase, 0, 0, 0, 0, 0, 1, 0);
+      return;
+    }
+    this.bagRenderer.screenToLocal(event.centerX, event.centerY, this.singlePoint);
+    this.bagRenderer.screenVectorToLocal(event.axisX, event.axisY, this.vectorPoint);
+    const axisVectorLength = Math.hypot(this.vectorPoint.x, this.vectorPoint.y);
+    const axisX = axisVectorLength > 1e-6 ? this.vectorPoint.x / axisVectorLength : 1;
+    const axisY = axisVectorLength > 1e-6 ? this.vectorPoint.y / axisVectorLength : 0;
+    this.physicsController.applyPinch(
+      event.phase,
+      this.singlePoint.x,
+      this.singlePoint.y,
+      event.distance * axisVectorLength,
+      event.velocity * axisVectorLength,
+      -event.rotation,
+      axisX,
+      axisY,
+    );
   };
 
   private readonly handleResize = (viewport: ViewportMetrics): void => {
@@ -205,8 +330,6 @@ export class Game {
     this.metrics.visibility = state;
     if (state === 'hide') {
       this.pause();
-      this.dispatcher.reset();
-      this.metrics.activePointers = 0;
     } else if (!this.disposed) {
       this.resume();
     }
@@ -214,15 +337,15 @@ export class Game {
 
   private applyViewport(viewport: ViewportMetrics): void {
     const metrics = this.metrics;
+    const baseRatio = Math.min(MAX_PIXEL_RATIO, Math.max(1, viewport.pixelRatio));
+    const ratio = Math.max(1, baseRatio * this.qualityScale);
     metrics.width = viewport.width;
     metrics.height = viewport.height;
-    metrics.pixelRatio = Math.min(MAX_PIXEL_RATIO, Math.max(1, viewport.pixelRatio));
-    this.stageRenderer.applySize(viewport.width, viewport.height, viewport.pixelRatio);
-    metrics.drawingBufferWidth = this.stageRenderer.renderer.domElement.width;
-    metrics.drawingBufferHeight = this.stageRenderer.renderer.domElement.height;
+    this.stageRenderer.applySize(viewport.width, viewport.height, ratio);
+    const canvas = this.stageRenderer.renderer.domElement;
+    metrics.drawingBufferWidth = canvas.width;
+    metrics.drawingBufferHeight = canvas.height;
     metrics.pixelRatio = this.stageRenderer.renderer.getPixelRatio();
-    const info = this.stageRenderer.renderer.info.render;
-    metrics.drawCalls = info.calls;
-    metrics.triangles = info.triangles;
+    this.bagRenderer.resize(canvas.width, canvas.height);
   }
 }

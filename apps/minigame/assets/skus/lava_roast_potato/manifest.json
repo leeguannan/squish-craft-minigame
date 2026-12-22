@@ -7,7 +7,12 @@
   "stampText": "糖心",
   "category": "fruity",
   "monetizationTier": "free",
-  "bagStyle": { "widthRatio": 0.88, "heightRatio": 0.58, "sealPattern": "rippled_vacuum", "wrinkleIntensity": 0.84 },
+  "bagStyle": {
+    "widthRatio": 0.88,
+    "heightRatio": 0.58,
+    "sealPattern": "rippled_vacuum",
+    "wrinkleIntensity": 0.84
+  },
   "physics": {
     "hasCrust": true,
     "crustShardCount": 60,
@@ -18,13 +23,42 @@
     "stretchCohesion": 0.88,
     "colorMixRate": 0.58
   },
-  "particles": { "type": "charred_skin_crumbs", "label": "焦皮碎块", "count": 70, "radiusPx": 4.2, "drag": 0.82 },
-  "audio": { "bagProfile": "opp_crisp_v1", "crustPool": "roast_skin_peel", "coreProfile": "honey_stretch" },
+  "particles": {
+    "type": "charred_skin_crumbs",
+    "label": "焦皮碎块",
+    "count": 70,
+    "radiusPx": 4.2,
+    "drag": 0.82
+  },
+  "audio": {
+    "bagProfile": "opp_crisp_v1",
+    "crustPool": "roast_skin_peel",
+    "coreProfile": "honey_stretch"
+  },
   "guidance": {
     "initial": "扒开焦皮，挤出糖蜜",
     "cracked": "顺着薯心抹开糖蜜",
     "kneading": "双指慢慢拉出糖丝",
     "mastered": "感受慢回弹，或切换下一款"
   },
-  "bundleBudgetKb": 270
+  "bundleBudgetKb": 270,
+  "visual": {
+    "bodyColor": "#f2b85d",
+    "coreColor": "#ff7b22",
+    "crustColor": "#9a5632",
+    "crustShadeColor": "#53281b",
+    "crumbColors": [
+      "#e5b060",
+      "#6d3423",
+      "#ffce72"
+    ],
+    "plasticTint": "#fff8ef",
+    "inkColor": "#43281d",
+    "stampColor": "#ad3427",
+    "particleAspect": 1.5,
+    "gloss": 0.36,
+    "printTitle": "流心烤土豆",
+    "printSubtitle": "SWEET POTATO",
+    "sealText": "糖心"
+  }
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Real-browser M0 acceptance probe for dist/web. Uses only Node built-ins:
+ * Real-browser acceptance probe for dist/web. Uses only Node built-ins:
  * a local static server, headless Chrome and the DevTools protocol.
  * CHROME_PATH may point at any recent Chrome/Chromium binary.
  */
@@ -15,6 +15,7 @@ const ROOT = resolve(import.meta.dirname, '..');
 const WEB_ROOT = join(ROOT, 'dist', 'web');
 const REPORT_DIR = join(ROOT, 'dist', '_reports');
 const SCREENSHOT = join(REPORT_DIR, 'web-preview.png');
+const PRESS_SCREENSHOT = join(REPORT_DIR, 'web-press.png');
 const REPORT = join(REPORT_DIR, 'web-measure.json');
 const VIEWPORT = { width: 430, height: 932, deviceScaleFactor: Number(process.env.MEASURE_DSF ?? 2), mobile: true };
 const MIME = {
@@ -221,6 +222,16 @@ async function main() {
     await touch('touchMove', [[208, 500, 1]]);
     await sleep(70);
     gestures.singleMove = await gestureState();
+    const pressed = await snapshot();
+    const pressShot = await send('Page.captureScreenshot', { format: 'png', fromSurface: true });
+    writeFileSync(PRESS_SCREENSHOT, Buffer.from(pressShot.data, 'base64'));
+    gestures.singleHold = {
+      activePointers: pressed.metrics.activePointers,
+      physicsSteps: pressed.metrics.physicsSteps,
+      physicsVolumeError: pressed.metrics.physicsVolumeError,
+      shardsDetached: pressed.metrics.shardsDetached,
+      glError: pressed.gl.error,
+    };
     await touch('touchEnd', []);
     await sleep(70);
     gestures.singleEnd = await gestureState();
@@ -267,7 +278,7 @@ async function main() {
         rAFframesObserved: samples[samples.length - 1].frameCount - samples[0].frameCount,
       },
       gl: before.gl, canvas: before.canvas, diagnostics: before.diagnostics,
-      gestures, runtimeErrors, screenshot: SCREENSHOT,
+      gestures, runtimeErrors, screenshot: SCREENSHOT, pressScreenshot: PRESS_SCREENSHOT,
       domOverlay: afterPinchMove.domOverlay,
     };
     writeFileSync(REPORT, JSON.stringify(report, null, 2));
