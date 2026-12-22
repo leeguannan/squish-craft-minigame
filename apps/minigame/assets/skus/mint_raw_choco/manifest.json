@@ -7,7 +7,12 @@
   "stampText": "丝滑",
   "category": "mixin",
   "monetizationTier": "free",
-  "bagStyle": { "widthRatio": 0.72, "heightRatio": 0.52, "sealPattern": "smooth_clear", "wrinkleIntensity": 0.8 },
+  "bagStyle": {
+    "widthRatio": 0.72,
+    "heightRatio": 0.52,
+    "sealPattern": "smooth_clear",
+    "wrinkleIntensity": 0.8
+  },
   "physics": {
     "hasCrust": true,
     "crustShardCount": 72,
@@ -18,13 +23,42 @@
     "stretchCohesion": 0.4,
     "colorMixRate": 0.78
   },
-  "particles": { "type": "mint_choco_chips", "label": "薄荷方丁与可可碎", "count": 125, "radiusPx": 3.6, "drag": 0.8 },
-  "audio": { "bagProfile": "opp_crisp_v1", "crustPool": "choco_snap", "coreProfile": "silky_paste" },
+  "particles": {
+    "type": "mint_choco_chips",
+    "label": "薄荷方丁与可可碎",
+    "count": 125,
+    "radiusPx": 3.6,
+    "drag": 0.8
+  },
+  "audio": {
+    "bagProfile": "opp_crisp_v1",
+    "crustPool": "choco_snap",
+    "coreProfile": "silky_paste"
+  },
   "guidance": {
     "initial": "压开可可，拌入薄荷",
     "cracked": "双指向外拉，慢慢松手",
     "kneading": "指腹打圈，把薄荷丁揉进生巧",
     "mastered": "已充分混拌，试试再捏一会"
   },
-  "bundleBudgetKb": 260
+  "bundleBudgetKb": 260,
+  "visual": {
+    "bodyColor": "#b8e5d0",
+    "coreColor": "#7f4a32",
+    "crustColor": "#6e4634",
+    "crustShadeColor": "#3a221a",
+    "crumbColors": [
+      "#94d6ba",
+      "#4b2b20",
+      "#e7fff1"
+    ],
+    "plasticTint": "#f7fffa",
+    "inkColor": "#2c4037",
+    "stampColor": "#a4362e",
+    "particleAspect": 1.25,
+    "gloss": 0.56,
+    "printTitle": "薄荷生巧",
+    "printSubtitle": "MINT CHOCO",
+    "sealText": "丝滑"
+  }
 }

@@ -140,6 +140,8 @@
         align-items: flex-end;
         justify-content: space-between;
         gap: 16px;
+        /* Keep the gesture read-out clear of the in-canvas "重捏" pill. */
+        padding-right: 150px;
       }
 
       .hints {
@@ -272,6 +274,7 @@
         .hud__bottom {
           flex-direction: column-reverse;
           align-items: stretch;
+          padding-right: 132px;
         }
 
         .gesture {

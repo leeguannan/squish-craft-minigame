@@ -7,7 +7,12 @@
   "stampText": "脆壳",
   "category": "crispy",
   "monetizationTier": "free",
-  "bagStyle": { "widthRatio": 0.68, "heightRatio": 0.5, "sealPattern": "heat_sealed", "wrinkleIntensity": 0.82 },
+  "bagStyle": {
+    "widthRatio": 0.68,
+    "heightRatio": 0.5,
+    "sealPattern": "heat_sealed",
+    "wrinkleIntensity": 0.82
+  },
   "physics": {
     "hasCrust": true,
     "crustShardCount": 60,
@@ -18,13 +23,42 @@
     "stretchCohesion": 0.25,
     "colorMixRate": 0.35
   },
-  "particles": { "type": "sea_salt_crystals", "label": "海盐晶粒", "count": 95, "radiusPx": 3.2, "drag": 0.78 },
-  "audio": { "bagProfile": "opp_crisp_v1", "crustPool": "choco_snap", "coreProfile": "dense_cream" },
+  "particles": {
+    "type": "sea_salt_crystals",
+    "label": "海盐晶粒",
+    "count": 95,
+    "radiusPx": 3.2,
+    "drag": 0.78
+  },
+  "audio": {
+    "bagProfile": "opp_crisp_v1",
+    "crustPool": "choco_snap",
+    "coreProfile": "dense_cream"
+  },
   "guidance": {
     "initial": "按住拖动，压碎海盐巧克脆片",
     "cracked": "试试双指向中间挤",
     "kneading": "指腹打圈，把海盐揉进绵密奶油",
     "mastered": "巧克力已丝滑融合，随时重捏复原"
   },
-  "bundleBudgetKb": 245
+  "bundleBudgetKb": 245,
+  "visual": {
+    "bodyColor": "#8b5a3c",
+    "coreColor": "#7fe0b5",
+    "crustColor": "#5b392c",
+    "crustShadeColor": "#2e1a14",
+    "crumbColors": [
+      "#f4fff6",
+      "#89d9bc",
+      "#5c3528"
+    ],
+    "plasticTint": "#f2fff8",
+    "inkColor": "#3b221a",
+    "stampColor": "#b6382e",
+    "particleAspect": 1.45,
+    "gloss": 0.62,
+    "printTitle": "海盐薄巧",
+    "printSubtitle": "SEA SALT CHOCO",
+    "sealText": "脆壳"
+  }
 }

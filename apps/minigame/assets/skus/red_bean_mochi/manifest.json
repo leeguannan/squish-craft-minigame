@@ -7,7 +7,12 @@
   "stampText": "软糯",
   "category": "creamy",
   "monetizationTier": "free",
-  "bagStyle": { "widthRatio": 0.76, "heightRatio": 0.54, "sealPattern": "heat_sealed", "wrinkleIntensity": 0.74 },
+  "bagStyle": {
+    "widthRatio": 0.76,
+    "heightRatio": 0.54,
+    "sealPattern": "heat_sealed",
+    "wrinkleIntensity": 0.74
+  },
   "physics": {
     "hasCrust": false,
     "crustShardCount": 0,
@@ -18,13 +23,42 @@
     "stretchCohesion": 0.82,
     "colorMixRate": 0.25
   },
-  "particles": { "type": "red_bean", "label": "蜜红豆", "count": 85, "radiusPx": 3.1, "drag": 0.68 },
-  "audio": { "bagProfile": "opp_soft_v1", "crustPool": null, "coreProfile": "mochi_stretch" },
+  "particles": {
+    "type": "red_bean",
+    "label": "蜜红豆",
+    "count": 85,
+    "radiusPx": 3.1,
+    "drag": 0.68
+  },
+  "audio": {
+    "bagProfile": "opp_soft_v1",
+    "crustPool": null,
+    "coreProfile": "mochi_stretch"
+  },
   "guidance": {
     "initial": "揉软年糕，感受蜜红豆在指尖滚动",
     "cracked": "把蜜红豆轻轻揉进年糕里",
     "kneading": "双指慢慢拉出糯米弹性",
     "mastered": "揉到软糯拉丝，随时重捏复原"
   },
-  "bundleBudgetKb": 230
+  "bundleBudgetKb": 230,
+  "visual": {
+    "bodyColor": "#f4d2c4",
+    "coreColor": "#8e2d3a",
+    "crustColor": "#ffe5d6",
+    "crustShadeColor": "#dca893",
+    "crumbColors": [
+      "#a83b46",
+      "#e6b7a4",
+      "#ffe8d8"
+    ],
+    "plasticTint": "#fff9f5",
+    "inkColor": "#5a2930",
+    "stampColor": "#a02d3a",
+    "particleAspect": 1.15,
+    "gloss": 0.3,
+    "printTitle": "红豆麻薯",
+    "printSubtitle": "RED BEAN CAKE",
+    "sealText": "软糯"
+  }
 }
