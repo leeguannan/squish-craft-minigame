@@ -1,0 +1,16 @@
+{
+  "name": "@squish-craft/sku-schema",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Pure TypeScript SKU manifest contract and validator for SquishCraft.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./schema": "./schema/sku-manifest.schema.json"
+  },
+  "sideEffects": false,
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --import tsx --test test/*.test.ts"
+  }
+}

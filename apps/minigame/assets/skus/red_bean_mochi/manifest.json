@@ -1,0 +1,30 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "red_bean_mochi",
+  "index": 9,
+  "name": "红豆年糕",
+  "englishLabel": "RED BEAN CAKE",
+  "stampText": "软糯",
+  "category": "creamy",
+  "monetizationTier": "free",
+  "bagStyle": { "widthRatio": 0.76, "heightRatio": 0.54, "sealPattern": "heat_sealed", "wrinkleIntensity": 0.74 },
+  "physics": {
+    "hasCrust": false,
+    "crustShardCount": 0,
+    "crustFractureThreshold": 0,
+    "viscosity": 0.78,
+    "elasticity": 0.7,
+    "reboundHalfLifeSec": 2.1,
+    "stretchCohesion": 0.82,
+    "colorMixRate": 0.25
+  },
+  "particles": { "type": "red_bean", "label": "蜜红豆", "count": 85, "radiusPx": 3.1, "drag": 0.68 },
+  "audio": { "bagProfile": "opp_soft_v1", "crustPool": null, "coreProfile": "mochi_stretch" },
+  "guidance": {
+    "initial": "揉软年糕，感受蜜红豆在指尖滚动",
+    "cracked": "把蜜红豆轻轻揉进年糕里",
+    "kneading": "双指慢慢拉出糯米弹性",
+    "mastered": "揉到软糯拉丝，随时重捏复原"
+  },
+  "bundleBudgetKb": 230
+}

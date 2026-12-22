@@ -1,0 +1,24 @@
+{
+  "name": "@squish-craft/platform-adapters",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Thin host-isolation layer: one IPlatformBridge contract, per-target entry modules.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./bridge": "./src/bridge.ts",
+    "./web": "./src/web.ts",
+    "./wechat": "./src/wechat.ts",
+    "./target": {
+      "squish-wx": "./src/entries/wx.ts",
+      "default": "./src/entries/web.ts"
+    },
+    "./target-web": "./src/entries/web.ts",
+    "./target-wx": "./src/entries/wx.ts"
+  },
+  "sideEffects": false,
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --import tsx --test test/*.test.ts"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "@squish-craft/physics-core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Host-free TypeScript foundations for SquishCraft real-time soft-body physics.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "sideEffects": false,
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --import tsx --test test/*.test.ts"
+  }
+}

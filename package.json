@@ -3,12 +3,24 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
+    "dev:game": "TARGET_PLATFORM=web vite --config apps/minigame/vite.config.ts",
     "build": "vite build",
+    "build:game": "node scripts/build-game.mjs web && node scripts/build-game.mjs wx",
+    "build:web": "TARGET_PLATFORM=web node scripts/build-game.mjs",
+    "build:wx": "TARGET_PLATFORM=wx node scripts/build-game.mjs",
+    "measure:web": "node scripts/measure-web.mjs",
+    "bench:m0": "node --import tsx scripts/bench-m0.mjs",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "typecheck:game": "node scripts/typecheck-game.mjs",
+    "test": "node scripts/run-tests.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
@@ -17,6 +29,7 @@
     "lucide-react": "^0.546.0",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
+    "three": "0.188.0",
     "vite": "^8.3.0",
     "express": "^4.21.2",
     "dotenv": "^17.2.3"
@@ -25,8 +38,9 @@
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "@types/three": "0.188.0",
     "autoprefixer": "^10.4.21",
-    "esbuild": "^0.25.0",
+    "esbuild": "^0.28.2",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2",

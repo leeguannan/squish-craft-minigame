@@ -1,0 +1,30 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "butter_pineapple_bun",
+  "index": 3,
+  "name": "黄油菠萝包",
+  "englishLabel": "PINEAPPLE BUN",
+  "stampText": "酥皮",
+  "category": "crispy",
+  "monetizationTier": "free",
+  "bagStyle": { "widthRatio": 0.8, "heightRatio": 0.66, "sealPattern": "heat_sealed", "wrinkleIntensity": 0.82 },
+  "physics": {
+    "hasCrust": true,
+    "crustShardCount": 72,
+    "crustFractureThreshold": 0.42,
+    "viscosity": 0.52,
+    "elasticity": 0.72,
+    "reboundHalfLifeSec": 1.8,
+    "stretchCohesion": 0.32,
+    "colorMixRate": 0.25
+  },
+  "particles": { "type": "pastry_crumbs", "label": "酥皮细屑", "count": 120, "radiusPx": 3.8, "drag": 0.76 },
+  "audio": { "bagProfile": "opp_crisp_v1", "crustPool": "pastry_crumble", "coreProfile": "sponge_rebound" },
+  "guidance": {
+    "initial": "捏酥菠萝脆皮，感受黄油融心",
+    "cracked": "松手观察慢回弹",
+    "kneading": "双指轻压，把酥皮碎揉进软面包",
+    "mastered": "面包已揉软回弹，随时重捏复原"
+  },
+  "bundleBudgetKb": 255
+}

@@ -1,0 +1,19 @@
+{
+  "name": "@squish-craft/minigame",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "SquishCraft shared game application (Web preview and WeChat Mini Game entries).",
+  "sideEffects": false,
+  "scripts": {
+    "dev": "vite --config vite.config.ts",
+    "build:web": "vite build --config vite.config.ts"
+  },
+  "dependencies": {
+    "@squish-craft/audio-synth": "0.1.0",
+    "@squish-craft/physics-core": "0.1.0",
+    "@squish-craft/platform-adapters": "0.1.0",
+    "@squish-craft/sku-schema": "0.1.0",
+    "three": "0.188.0"
+  }
+}

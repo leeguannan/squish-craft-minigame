@@ -1,0 +1,30 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "lava_roast_potato",
+  "index": 15,
+  "name": "爆浆烤红薯",
+  "englishLabel": "SWEET POTATO",
+  "stampText": "糖心",
+  "category": "fruity",
+  "monetizationTier": "free",
+  "bagStyle": { "widthRatio": 0.88, "heightRatio": 0.58, "sealPattern": "rippled_vacuum", "wrinkleIntensity": 0.84 },
+  "physics": {
+    "hasCrust": true,
+    "crustShardCount": 60,
+    "crustFractureThreshold": 0.45,
+    "viscosity": 0.48,
+    "elasticity": 0.2,
+    "reboundHalfLifeSec": 2.8,
+    "stretchCohesion": 0.88,
+    "colorMixRate": 0.58
+  },
+  "particles": { "type": "charred_skin_crumbs", "label": "焦皮碎块", "count": 70, "radiusPx": 4.2, "drag": 0.82 },
+  "audio": { "bagProfile": "opp_crisp_v1", "crustPool": "roast_skin_peel", "coreProfile": "honey_stretch" },
+  "guidance": {
+    "initial": "扒开焦皮，挤出糖蜜",
+    "cracked": "顺着薯心抹开糖蜜",
+    "kneading": "双指慢慢拉出糖丝",
+    "mastered": "感受慢回弹，或切换下一款"
+  },
+  "bundleBudgetKb": 270
+}
