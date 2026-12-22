@@ -175,7 +175,7 @@ export class StageRenderer {
   applySize(cssWidth: number, cssHeight: number, pixelRatio: number): void {
     const width = Math.max(1, cssWidth);
     const height = Math.max(1, cssHeight);
-    const ratio = Math.min(2, Math.max(1, pixelRatio));
+    const ratio = Math.min(1.5, Math.max(1, pixelRatio));
     this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(width, height, false);
     this.stage.resize(this.renderer.domElement.width, this.renderer.domElement.height);

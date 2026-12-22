@@ -1,7 +1,8 @@
 import { SquishPhysics, type PinchGesturePhase, type SingleGesturePhase } from '@squish-craft/physics-core';
 import type { SkuManifest } from '@squish-craft/sku-schema';
+import { activeParticleCount, QUALITY_PROFILES, type QualityProfile, type QualityTier } from '../app/quality';
 
-/** M1 uses one deterministic simulation grid; lower-end GPUs shed pixel cost first. */
+/** Reference high-tier grid; the medium profile drives the solver with 36×36. */
 export const PHYSICS_GRID_COLUMNS = 48;
 export const PHYSICS_GRID_ROWS = 48;
 export const POUCH_WIDTH = 1.9;
@@ -17,6 +18,7 @@ const LOCAL_UNITS_PER_PARTICLE_PIXEL = 1 / 200;
 export class PhysicsController {
   readonly physics: SquishPhysics;
   readonly manifest: SkuManifest;
+  readonly quality: QualityProfile;
 
   private singleActive = false;
   private singleX = 0;
@@ -34,14 +36,15 @@ export class PhysicsController {
   private pinchAxisX = 1;
   private pinchAxisY = 0;
 
-  constructor(manifest: SkuManifest) {
+  constructor(manifest: SkuManifest, tier: QualityTier = 'high') {
     this.manifest = manifest;
+    this.quality = QUALITY_PROFILES[tier];
     const feel = manifest.physics;
     this.physics = new SquishPhysics({
       width: POUCH_WIDTH,
       height: POUCH_HEIGHT,
-      columns: PHYSICS_GRID_COLUMNS,
-      rows: PHYSICS_GRID_ROWS,
+      columns: this.quality.columns,
+      rows: this.quality.rows,
       hasCrust: feel.hasCrust && feel.crustShardCount > 0,
       crustShardCount: feel.crustShardCount,
       crustFractureThreshold: feel.crustFractureThreshold,
@@ -50,7 +53,7 @@ export class PhysicsController {
       reboundHalfLifeSec: feel.reboundHalfLifeSec,
       stretchCohesion: feel.stretchCohesion,
       colorMixRate: feel.colorMixRate,
-      particleCount: manifest.particles.count,
+      particleCount: activeParticleCount(manifest.particles.count, this.quality),
       particleRadius: manifest.particles.radiusPx * LOCAL_UNITS_PER_PARTICLE_PIXEL,
       particleDrag: manifest.particles.drag,
     });
@@ -59,6 +62,84 @@ export class PhysicsController {
   reset(): void {
     this.physics.reset();
     this.clearInputs();
+  }
+
+  /**
+   * One-way warm-tier migration. Bilinearly resamples the continuous gel fields,
+   * keeps detached shards and the live touch state, and keeps the leading particles.
+   * Only runs on a quality downgrade, never in the per-frame path.
+   */
+  adoptFrom(source: PhysicsController): void {
+    const from = source.physics;
+    const to = this.physics;
+    const fields: ReadonlyArray<readonly [Float32Array, Float32Array]> = [
+      [to.heightField, from.heightField],
+      [to.heightVelocity, from.heightVelocity],
+      [to.pressure, from.pressure],
+      [to.flowX, from.flowX],
+      [to.flowY, from.flowY],
+      [to.offsetX, from.offsetX],
+      [to.offsetY, from.offsetY],
+      [to.mix, from.mix],
+    ];
+    const snx = from.nx;
+    const sny = from.ny;
+    const dnx = to.nx;
+    const dny = to.ny;
+    for (const [destination, sampled] of fields) {
+      for (let iy = 0; iy < dny; iy++) {
+        const fy = (iy * (sny - 1)) / (dny - 1);
+        const y0 = Math.min(sny - 2, Math.floor(fy));
+        const ty = fy - y0;
+        for (let ix = 0; ix < dnx; ix++) {
+          const fx = (ix * (snx - 1)) / (dnx - 1);
+          const x0 = Math.min(snx - 2, Math.floor(fx));
+          const tx = fx - x0;
+          const a = y0 * snx + x0;
+          const top = sampled[a]! * (1 - tx) + sampled[a + 1]! * tx;
+          const bottom = sampled[a + snx]! * (1 - tx) + sampled[a + snx + 1]! * tx;
+          destination[iy * dnx + ix] = top * (1 - ty) + bottom * ty;
+        }
+      }
+    }
+    to.timeSec = from.timeSec;
+    to.stepIndex = from.stepIndex;
+    to.detachedCount = from.detachedCount;
+    to.volumeError = 0;
+    if (to.shardCount === from.shardCount) {
+      to.shardAttached.set(from.shardAttached);
+      to.shardX.set(from.shardX);
+      to.shardY.set(from.shardY);
+      to.shardVX.set(from.shardVX);
+      to.shardVY.set(from.shardVY);
+      to.shardAngle.set(from.shardAngle);
+      to.shardAngularVelocity.set(from.shardAngularVelocity);
+      to.shardScale.set(from.shardScale);
+      to.shardStress.set(from.shardStress);
+    }
+    const sharedParticles = Math.min(to.particleCount, from.particleCount);
+    for (let i = 0; i < sharedParticles; i++) {
+      to.particleX[i] = from.particleX[i]!;
+      to.particleY[i] = from.particleY[i]!;
+      to.particleVX[i] = from.particleVX[i]!;
+      to.particleVY[i] = from.particleVY[i]!;
+      to.particleAngle[i] = from.particleAngle[i]!;
+      to.particleAngularVelocity[i] = from.particleAngularVelocity[i]!;
+    }
+    this.singleActive = source.singleActive;
+    this.singleX = source.singleX;
+    this.singleY = source.singleY;
+    this.singleVX = source.singleVX;
+    this.singleVY = source.singleVY;
+    this.singlePressure = source.singlePressure;
+    this.singlePressureTarget = source.singlePressureTarget;
+    this.pinchActive = source.pinchActive;
+    this.pinchX = source.pinchX;
+    this.pinchY = source.pinchY;
+    this.pinchDistance = source.pinchDistance;
+    this.pinchVelocity = source.pinchVelocity;
+    this.pinchAxisX = source.pinchAxisX;
+    this.pinchAxisY = source.pinchAxisY;
   }
 
   /** Forget in-flight touches without altering the current gel shape. */

@@ -29,14 +29,16 @@ import {
   GESTURE_SINGLE_START,
   type RuntimeMetrics,
 } from './metrics';
+import {
+  QUALITY_PROFILES,
+  renderDprFor,
+  SlowFrameGovernor,
+  type QualityTier,
+} from './quality';
 
 const FPS_SAMPLE_WINDOW_MS = 500;
-const MAX_PIXEL_RATIO = 2;
 const MAX_FRAME_DT_SEC = 1 / 30;
 const DEFAULT_FRAME_DT_SEC = 1 / 60;
-const ADAPTIVE_MIN_SCALE = 0.65;
-const ADAPTIVE_STEP = 0.15;
-const ADAPTIVE_FPS_THRESHOLD = 52;
 
 const perfHost = globalThis.performance;
 const perfNow: () => number =
@@ -59,11 +61,11 @@ export class Game {
   readonly metrics: RuntimeMetrics;
   readonly stageRenderer: StageRenderer;
   readonly manifest: SkuManifest;
-  readonly physicsController: PhysicsController;
-  readonly physics: SquishPhysics;
-  readonly bagRenderer: BagRenderer;
+  physicsController: PhysicsController;
+  physics: SquishPhysics;
+  bagRenderer: BagRenderer;
 
-  private readonly viewport: ViewportMetrics;
+  private viewport: ViewportMetrics;
   private readonly unsubscribers: Array<() => void> = [];
   private readonly singlePoint: LocalPoint = { x: 0, y: 0 };
   private readonly vectorPoint: LocalPoint = { x: 0, y: 0 };
@@ -76,18 +78,26 @@ export class Game {
   private fpsWorstMs = 0;
   private stepMsAccum = 0;
   private stepMsWorst = 0;
-  private qualityScale = 1;
-  private slowWindows = 0;
+  private qualityTier: QualityTier = 'high';
+  private readonly governor = new SlowFrameGovernor();
+  /** Pre-built, pre-warmed medium tier: swapping to it performs no construction or GL compilation. */
+  private fallbackController: PhysicsController | null = null;
+  private fallbackBagRenderer: BagRenderer | null = null;
+  /** Retired high tier stays allocated until teardown so a downgrade never stalls on GL deletion. */
+  private retiredBagRenderer: BagRenderer | null = null;
+  /** Pointer currently captured by the drawn reset pill, or -1 when idle. */
+  private resetPointerId = -1;
 
   constructor(bridge: IPlatformBridge) {
     this.bridge = bridge;
     const canvas = bridge.createCanvas({ fullscreen: true });
     this.viewport = bridge.getViewport();
+    const profile = QUALITY_PROFILES[this.qualityTier];
     this.stageRenderer = new StageRenderer({
       canvas,
       width: this.viewport.width,
       height: this.viewport.height,
-      pixelRatio: Math.min(MAX_PIXEL_RATIO, Math.max(1, this.viewport.pixelRatio)),
+      pixelRatio: renderDprFor(this.viewport.pixelRatio, profile),
     });
     const diagnostics = this.stageRenderer.diagnostics();
     this.metrics = createRuntimeMetrics(
@@ -97,21 +107,31 @@ export class Game {
       diagnostics.maxTextureSize,
     );
     this.manifest = getMainPackageSku(DEFAULT_SKU_ID);
-    this.physicsController = new PhysicsController(this.manifest);
+    this.physicsController = new PhysicsController(this.manifest, this.qualityTier);
     this.physics = this.physicsController.physics;
     this.bagRenderer = new BagRenderer(
       this.stageRenderer.renderer,
       bridge,
       this.manifest,
       this.physics,
+      profile.particleCapacity,
     );
-    this.metrics.shardsTotal = this.physics.shardCount;
-    this.metrics.shardsDetached = this.physics.detachedCount;
-    this.metrics.particleCount = this.physics.particleCount;
-    this.metrics.gridColumns = this.physics.nx;
-    this.metrics.gridRows = this.physics.ny;
+    this.syncSimulationMetrics();
     this.applyViewport(this.viewport);
-    // Compile every material and validate the full compositing path at boot.
+    // Build the fallback before play starts. Rendering it once uploads its buffers and
+    // warms its materials; the visible boot frame then comes from the high tier again.
+    this.fallbackController = new PhysicsController(this.manifest, 'medium');
+    this.fallbackBagRenderer = new BagRenderer(
+      this.stageRenderer.renderer,
+      bridge,
+      this.manifest,
+      this.fallbackController.physics,
+      QUALITY_PROFILES.medium.particleCapacity,
+    );
+    const buffer = this.stageRenderer.renderer.domElement;
+    this.fallbackBagRenderer.resize(buffer.width, buffer.height, this.viewport.width, this.viewport.height, this.viewport.safeAreaBottom);
+    this.fallbackBagRenderer.render(this.stageRenderer.renderer, this.stageRenderer.stage.scene, this.stageRenderer.stage.camera);
+    // Compile every active material and validate the full compositing path at boot.
     this.renderOnce();
     this.unsubscribers.push(
       bridge.onResize(this.handleResize),
@@ -159,6 +179,8 @@ export class Game {
 
   /** Re-soften the current SKU without rebuilding renderer resources. */
   resetSquish(): void {
+    if (this.disposed) return;
+    const stepBeforeReset = this.physics.stepIndex;
     this.dispatcher.reset();
     this.physicsController.reset();
     this.metrics.activePointers = 0;
@@ -167,6 +189,31 @@ export class Game {
     this.metrics.gestureValue = 0;
     this.metrics.gestureValueSecondary = 0;
     this.metrics.gestureDurationMs = 0;
+    this.metrics.resetCount++;
+    this.metrics.lastResetAtStep = stepBeforeReset;
+    this.syncSimulationMetrics();
+    this.renderOnce();
+  }
+
+  /** One-way high→medium fallback; never called per frame and never upgrades mid-session. */
+  downgradeQuality(): boolean {
+    if (this.disposed || this.qualityTier === 'medium') return false;
+    const nextController = this.fallbackController;
+    const nextRenderer = this.fallbackBagRenderer;
+    if (!nextController || !nextRenderer) return false;
+    // Continue the same squish under the same fingers on the lighter grid.
+    nextController.adoptFrom(this.physicsController);
+    this.retiredBagRenderer = this.bagRenderer;
+    this.physicsController = nextController;
+    this.physics = nextController.physics;
+    this.bagRenderer = nextRenderer;
+    this.fallbackController = null;
+    this.fallbackBagRenderer = null;
+    this.qualityTier = 'medium';
+    this.governor.reset();
+    this.syncSimulationMetrics();
+    this.renderOnce();
+    return true;
   }
 
   diagnostics(): GameDiagnostics {
@@ -191,6 +238,11 @@ export class Game {
     this.unsubscribers.length = 0;
     this.dispatcher.reset();
     this.bagRenderer.dispose();
+    this.retiredBagRenderer?.dispose();
+    this.retiredBagRenderer = null;
+    this.fallbackBagRenderer?.dispose();
+    this.fallbackBagRenderer = null;
+    this.fallbackController = null;
     this.stageRenderer.dispose();
     this.metrics.disposed = true;
     this.metrics.activePointers = 0;
@@ -217,7 +269,7 @@ export class Game {
 
     this.renderOnce();
     metrics.frameCount++;
-    metrics.activePointers = this.dispatcher.activePointerCount;
+    metrics.activePointers = this.resetPointerId >= 0 ? 1 : this.dispatcher.activePointerCount;
 
     if (rawMs > 0) {
       this.fpsFrames++;
@@ -227,22 +279,15 @@ export class Game {
       if (stepMs > this.stepMsWorst) this.stepMsWorst = stepMs;
       if (this.fpsElapsedMs >= FPS_SAMPLE_WINDOW_MS) {
         const measuredFps = (this.fpsFrames * 1000) / this.fpsElapsedMs;
+        const windowMs = this.fpsElapsedMs;
         metrics.fps = measuredFps;
-        metrics.frameMsAvg = this.fpsElapsedMs / this.fpsFrames;
+        metrics.frameMsAvg = windowMs / this.fpsFrames;
         metrics.frameMsMax = this.fpsWorstMs;
         metrics.physicsStepMsAvg = this.stepMsAccum / this.fpsFrames;
         metrics.physicsStepMsMax = this.stepMsWorst;
         metrics.physicsMaxHeightDeviation = physics.getMaxHeightDeviation();
-        if (measuredFps < ADAPTIVE_FPS_THRESHOLD) {
-          this.slowWindows++;
-          if (this.slowWindows >= 2 && this.qualityScale > ADAPTIVE_MIN_SCALE) {
-            this.qualityScale = Math.max(ADAPTIVE_MIN_SCALE, this.qualityScale - ADAPTIVE_STEP);
-            this.slowWindows = 0;
-            this.applyViewport(this.viewport);
-          }
-        } else {
-          this.slowWindows = 0;
-        }
+        // A slow window extends the continuous-slow interval; a recovered window clears it.
+        if (this.governor.pushWindow(measuredFps, windowMs)) this.downgradeQuality();
         this.fpsFrames = 0;
         this.fpsElapsedMs = 0;
         this.fpsWorstMs = 0;
@@ -261,6 +306,20 @@ export class Game {
     this.metrics.triangles = info.triangles;
   }
 
+  private syncSimulationMetrics(): void {
+    const metrics = this.metrics;
+    metrics.qualityTier = this.qualityTier;
+    metrics.shardsTotal = this.physics.shardCount;
+    metrics.shardsDetached = this.physics.detachedCount;
+    metrics.particleCount = this.physics.particleCount;
+    metrics.particleCapacity = this.bagRenderer.particleCapacity;
+    metrics.gridColumns = this.physics.nx;
+    metrics.gridRows = this.physics.ny;
+    metrics.physicsSteps = this.physics.stepIndex;
+    metrics.physicsVolumeError = this.physics.volumeError;
+    metrics.physicsMaxHeightDeviation = this.physics.getMaxHeightDeviation();
+  }
+
   private clearInteraction(): void {
     this.dispatcher.reset();
     this.physicsController.clearInputs();
@@ -268,6 +327,34 @@ export class Game {
   }
 
   private readonly handlePointer = (sample: PointerInput): void => {
+    const captured = this.resetPointerId;
+    if (captured >= 0) {
+      // The pill owns one pointer until release; the dispatcher never sees that touch.
+      if (sample.pointerId !== captured) return;
+      if (sample.phase === 'move') {
+        this.bagRenderer.setResetPressed(this.bagRenderer.hitTestResetButton(sample.x, sample.y));
+        this.metrics.activePointers = 1;
+        return;
+      }
+      if (sample.phase === 'up' || sample.phase === 'cancel') {
+        const shouldReset = sample.phase === 'up' && this.bagRenderer.hitTestResetButton(sample.x, sample.y);
+        this.bagRenderer.setResetPressed(false);
+        this.resetPointerId = -1;
+        this.metrics.activePointers = 0;
+        if (shouldReset) this.resetSquish();
+      }
+      return;
+    }
+    if (
+      sample.phase === 'down' &&
+      this.bagRenderer.hitTestResetButton(sample.x, sample.y)
+    ) {
+      this.resetPointerId = sample.pointerId;
+      this.clearInteraction();
+      this.bagRenderer.setResetPressed(true);
+      this.metrics.activePointers = 1;
+      return;
+    }
     this.dispatcher.handle(sample);
     this.metrics.activePointers = this.dispatcher.activePointerCount;
   };
@@ -336,9 +423,9 @@ export class Game {
   };
 
   private applyViewport(viewport: ViewportMetrics): void {
+    this.viewport = viewport;
     const metrics = this.metrics;
-    const baseRatio = Math.min(MAX_PIXEL_RATIO, Math.max(1, viewport.pixelRatio));
-    const ratio = Math.max(1, baseRatio * this.qualityScale);
+    const ratio = renderDprFor(viewport.pixelRatio, QUALITY_PROFILES[this.qualityTier]);
     metrics.width = viewport.width;
     metrics.height = viewport.height;
     this.stageRenderer.applySize(viewport.width, viewport.height, ratio);
@@ -346,6 +433,19 @@ export class Game {
     metrics.drawingBufferWidth = canvas.width;
     metrics.drawingBufferHeight = canvas.height;
     metrics.pixelRatio = this.stageRenderer.renderer.getPixelRatio();
-    this.bagRenderer.resize(canvas.width, canvas.height);
+    this.bagRenderer.resize(
+      canvas.width,
+      canvas.height,
+      viewport.width,
+      viewport.height,
+      viewport.safeAreaBottom,
+    );
+    this.fallbackBagRenderer?.resize(
+      canvas.width,
+      canvas.height,
+      viewport.width,
+      viewport.height,
+      viewport.safeAreaBottom,
+    );
   }
 }

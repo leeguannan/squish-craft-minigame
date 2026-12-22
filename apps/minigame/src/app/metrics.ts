@@ -61,8 +61,12 @@ export interface RuntimeMetrics {
   shardsTotal: number;
   shardsDetached: number;
   particleCount: number;
+  particleCapacity: number;
   gridColumns: number;
   gridRows: number;
+  qualityTier: string;
+  resetCount: number;
+  lastResetAtStep: number;
 }
 
 export function createRuntimeMetrics(
@@ -106,7 +110,11 @@ export function createRuntimeMetrics(
     shardsTotal: 0,
     shardsDetached: 0,
     particleCount: 0,
+    particleCapacity: 0,
     gridColumns: 0,
     gridRows: 0,
+    qualityTier: 'high',
+    resetCount: 0,
+    lastResetAtStep: 0,
   };
 }

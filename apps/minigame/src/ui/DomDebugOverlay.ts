@@ -90,10 +90,11 @@ export class DomDebugOverlay {
 
   private readonly refresh = (): void => {
     const m = this.game.metrics;
+    this.root.dataset.quality = m.qualityTier;
     this.fpsValue.textContent = m.fps > 0 ? m.fps.toFixed(1) : '采样中';
     this.fpsValue.classList.toggle('telemetry__value--good', m.fps >= 58);
     this.frameValue.textContent = m.fps > 0 ? `${m.frameMsAvg.toFixed(2)} ms` : '—';
-    this.stepValue.textContent = m.fps > 0 ? `${m.physicsStepMsAvg.toFixed(2)} ms` : '—';
+    this.stepValue.textContent = m.fps > 0 ? `${m.physicsStepMsAvg.toFixed(2)} ms · ${m.gridColumns}×${m.gridRows} ${m.qualityTier === 'high' ? 'H' : 'M'}` : '—';
     this.drawValue.textContent = m.drawCalls > 0 ? `${m.drawCalls} · ${m.triangles} tris` : '—';
     this.shardValue.textContent = `${m.shardsDetached} / ${m.shardsTotal}`;
     this.gestureTitle.textContent = m.lastGesture;

@@ -3,6 +3,7 @@ import type { IPlatformBridge } from '@squish-craft/platform-adapters';
 import type { SquishPhysics } from '@squish-craft/physics-core';
 import type { SkuManifest } from '@squish-craft/sku-schema';
 import { createFilmPrintArtwork, type FilmPrintArtwork } from './FilmPrint';
+import { ResetButton } from '../ui/ResetButton';
 import {
   BODY_FRAGMENT,
   BODY_VERTEX,
@@ -125,6 +126,7 @@ function shaderMaterial(
  * The frame path only writes into preallocated typed arrays and matrix scratch.
  */
 export class BagRenderer {
+  readonly particleCapacity: number;
   private readonly manifest: SkuManifest;
   private readonly physics: SquishPhysics;
   private readonly camera: THREE.PerspectiveCamera;
@@ -184,6 +186,7 @@ export class BagRenderer {
   private readonly filmStepX: number;
   private readonly filmStepY: number;
   private readonly artwork: FilmPrintArtwork;
+  private readonly resetButton: ResetButton;
   private readonly shardShadeSeed: Float32Array;
 
   private worldHalfHeight = 1;
@@ -197,9 +200,11 @@ export class BagRenderer {
     bridge: IPlatformBridge,
     manifest: SkuManifest,
     physics: SquishPhysics,
+    particleCapacity: number = physics.particleCount,
   ) {
     this.manifest = manifest;
     this.physics = physics;
+    this.particleCapacity = Math.max(physics.particleCount, Math.floor(particleCapacity));
     const visual = manifest.visual;
 
     this.camera = new THREE.PerspectiveCamera(BAG_VIEW.fovDeg, 1, 0.1, 24);
@@ -340,10 +345,11 @@ export class BagRenderer {
         depthWrite: false,
         blending: THREE.NormalBlending,
       });
-      this.particleMesh = new THREE.InstancedMesh(this.particleGeometry, this.particleMaterial, physics.particleCount);
+      this.particleMesh = new THREE.InstancedMesh(this.particleGeometry, this.particleMaterial, this.particleCapacity);
+      this.particleMesh.count = physics.particleCount;
       this.particleMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       const color = new THREE.Color();
-      for (let i = 0; i < physics.particleCount; i++) {
+      for (let i = 0; i < this.particleCapacity; i++) {
         color.set(visual.crumbColors[i % 3]!);
         this.particleMesh.setColorAt(i, color);
       }
@@ -407,6 +413,7 @@ export class BagRenderer {
     printMesh.frustumCulled = false;
     this.overlayScene.add(printMesh);
 
+    this.resetButton = new ResetButton(bridge);
     const bufferWidth = renderer.domElement.width;
     const bufferHeight = renderer.domElement.height;
     this.resize(bufferWidth > 0 ? bufferWidth : 1, bufferHeight > 0 ? bufferHeight : 1);
@@ -433,7 +440,13 @@ export class BagRenderer {
   }
 
   /** Drawing-buffer resize; called only from viewport/quality transitions, never per frame. */
-  resize(drawingBufferWidth: number, drawingBufferHeight: number): void {
+  resize(
+    drawingBufferWidth: number,
+    drawingBufferHeight: number,
+    cssWidth: number = drawingBufferWidth,
+    cssHeight: number = drawingBufferHeight,
+    safeAreaBottom: number = 0,
+  ): void {
     if (this.disposed) return;
     const w = Math.max(1, Math.floor(drawingBufferWidth));
     const h = Math.max(1, Math.floor(drawingBufferHeight));
@@ -454,6 +467,15 @@ export class BagRenderer {
     this.worldHalfHeight = baseHalfHeight / this.bagScale;
     this.worldHalfWidth = baseHalfWidth / this.bagScale;
     this.filmMaterial.uniforms.uResolution!.value.set(w, h);
+    this.resetButton.resize(cssWidth, cssHeight, safeAreaBottom);
+  }
+
+  hitTestResetButton(nx: number, ny: number): boolean {
+    return this.resetButton.hitTest(nx, ny);
+  }
+
+  setResetPressed(pressed: boolean): void {
+    this.resetButton.setPressed(pressed);
   }
 
   render(renderer: THREE.WebGLRenderer, backgroundScene: THREE.Scene, backgroundCamera: THREE.Camera): void {
@@ -468,6 +490,7 @@ export class BagRenderer {
     renderer.clear(true, false, false);
     renderer.render(this.copyScene, this.camera);
     renderer.render(this.overlayScene, this.camera);
+    this.resetButton.render(renderer);
   }
 
   dispose(): void {
@@ -491,6 +514,7 @@ export class BagRenderer {
     this.filmMaterial.dispose();
     this.printMaterial.dispose();
     this.artwork.dispose();
+    this.resetButton.dispose();
     this.target.dispose();
   }
 
