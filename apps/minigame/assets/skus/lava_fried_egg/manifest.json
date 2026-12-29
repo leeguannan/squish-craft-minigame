@@ -7,7 +7,12 @@
   "stampText": "爆浆",
   "category": "crispy",
   "monetizationTier": "rewarded_ad",
-  "bagStyle": { "widthRatio": 0.86, "heightRatio": 0.62, "sealPattern": "smooth_clear", "wrinkleIntensity": 0.76 },
+  "bagStyle": {
+    "widthRatio": 0.86,
+    "heightRatio": 0.62,
+    "sealPattern": "smooth_clear",
+    "wrinkleIntensity": 0.76
+  },
   "physics": {
     "hasCrust": true,
     "crustShardCount": 48,
@@ -18,13 +23,42 @@
     "stretchCohesion": 0.4,
     "colorMixRate": 0.7
   },
-  "particles": { "type": "black_pepper", "label": "黑胡椒碎", "count": 65, "radiusPx": 2.6, "drag": 0.72 },
-  "audio": { "bagProfile": "opp_crisp_v1", "crustPool": "thin_membrane_pop", "coreProfile": "yolk_ooze" },
+  "particles": {
+    "type": "black_pepper",
+    "label": "黑胡椒碎",
+    "count": 65,
+    "radiusPx": 2.6,
+    "drag": 0.72
+  },
+  "audio": {
+    "bagProfile": "opp_crisp_v1",
+    "crustPool": "thin_membrane_pop",
+    "coreProfile": "yolk_ooze"
+  },
   "guidance": {
     "initial": "戳破溏心膜，推开蛋液",
     "cracked": "沿焦边向中间挤",
     "kneading": "双指轻揉，让蛋黄与蛋白慢慢交融",
     "mastered": "撒一点黑胡椒，慢慢享用流心"
   },
-  "bundleBudgetKb": 220
+  "bundleBudgetKb": 220,
+  "visual": {
+    "bodyColor": "#fff2cf",
+    "coreColor": "#ff9c1c",
+    "crustColor": "#fffaf0",
+    "crustShadeColor": "#e7c789",
+    "crumbColors": [
+      "#3a2a22",
+      "#6b4935",
+      "#f7d56b"
+    ],
+    "plasticTint": "#fbfff8",
+    "inkColor": "#453026",
+    "stampColor": "#c63f28",
+    "particleAspect": 1,
+    "gloss": 0.6,
+    "printTitle": "爆浆荷包蛋",
+    "printSubtitle": "FRIED EGG",
+    "sealText": "爆浆"
+  }
 }

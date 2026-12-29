@@ -138,58 +138,60 @@
       .hud__bottom {
         display: flex;
         align-items: flex-end;
-        justify-content: space-between;
-        gap: 16px;
+        justify-content: center;
+        padding-bottom: 92px;
       }
 
-      .hints {
+      .coach {
+        width: min(360px, 92vw);
+        padding: 11px 17px 12px;
+        border: 1px solid rgba(255, 224, 180, 0.20);
+        border-radius: 18px;
+        background: rgba(37, 20, 11, 0.52);
+        backdrop-filter: blur(16px) saturate(1.1);
+        -webkit-backdrop-filter: blur(16px) saturate(1.1);
+        box-shadow: 0 12px 32px rgba(18, 7, 2, 0.18);
+        text-align: center;
+      }
+
+      .coach__meta {
         display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-      }
-
-      .hint {
-        display: inline-flex;
         align-items: center;
-        gap: 7px;
-        padding: 8px 12px;
-        border: 1px solid var(--glass-line);
-        border-radius: 999px;
-        background: rgba(37, 20, 11, 0.48);
-        backdrop-filter: blur(12px);
-        -webkit-backdrop-filter: blur(12px);
-        color: var(--cream-dim);
-        font-size: 11px;
-        letter-spacing: 0.03em;
+        justify-content: space-between;
+        color: rgba(255, 226, 180, 0.72);
+        font: 600 9px/1.2 ui-monospace, 'SF Mono', Menlo, monospace;
+        letter-spacing: 0.13em;
       }
 
-      .hint__dot {
+      .coach__dot {
+        display: inline-block;
         width: 6px;
         height: 6px;
+        margin-right: 7px;
         border-radius: 50%;
         background: var(--amber);
         box-shadow: 0 0 10px rgba(255, 197, 110, 0.6);
       }
 
-      .gesture {
-        padding: 10px 13px;
-        border: 1px solid var(--glass-line);
-        border-radius: 15px;
-        background: var(--glass);
-        backdrop-filter: blur(16px);
-        -webkit-backdrop-filter: blur(16px);
-        text-align: right;
-        font-size: 10.5px;
-        line-height: 1.65;
-        color: var(--cream-dim);
-        font-variant-numeric: tabular-nums;
+      .coach__progress {
+        color: var(--amber);
+        letter-spacing: 0.16em;
       }
 
-      .gesture strong {
-        display: block;
+      .coach__title {
+        margin: 7px 0 0;
         color: var(--cream);
-        font-weight: 600;
-        font-size: 12px;
+        font: 600 15px/1.55 'Songti SC', 'STSong', 'Noto Serif SC', serif;
+        letter-spacing: 0.07em;
+      }
+
+      .coach__hint {
+        margin: 4px 0 0;
+        color: rgba(255, 237, 208, 0.56);
+        font-size: 10px;
+        line-height: 1.6;
+        letter-spacing: 0.055em;
+        white-space: nowrap;
       }
 
       .boot-error {
@@ -270,13 +272,16 @@
         }
 
         .hud__bottom {
-          flex-direction: column-reverse;
-          align-items: stretch;
+          padding-bottom: 86px;
         }
 
-        .gesture {
-          text-align: left;
-          align-self: flex-end;
+        .coach {
+          width: min(342px, 92vw);
+          padding: 10px 13px 11px;
+        }
+
+        .coach__title {
+          font-size: 14px;
         }
       }
     </style>

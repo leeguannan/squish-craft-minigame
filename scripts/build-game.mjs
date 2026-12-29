@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { build as esbuild } from 'esbuild';
-import { cp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
@@ -9,6 +9,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const target = process.argv[2] ?? process.env.TARGET_PLATFORM ?? 'web';
 const MAIN_PACKAGE_LIMIT_BYTES = 2.8 * 1024 * 1024;
 const SKU_BUDGET_LIMIT_KB = 350;
+const SKU_BUDGET_LIMIT_BYTES = SKU_BUDGET_LIMIT_KB * 1024;
 
 if (target !== 'web' && target !== 'wx') {
   console.error(`Unknown TARGET_PLATFORM "${target}". Expected "web" or "wx".`);
@@ -59,6 +60,38 @@ async function assertMainBudget(measurement, label) {
   }
 }
 
+async function measureSkuPayloads(label) {
+  const catalog = JSON.parse(await readFile(join(root, 'apps/minigame/assets/skus/catalog.json'), 'utf8'));
+  const payloads = [];
+  for (const item of catalog.items) {
+    const manifestPath = join(root, 'apps/minigame/assets', item.entry);
+    const content = await readFile(manifestPath);
+    const manifest = JSON.parse(content.toString('utf8'));
+    if (manifest.id !== item.id || manifest.bundleBudgetKb > SKU_BUDGET_LIMIT_KB) {
+      throw new Error(`SKU ${item.id} manifest identity or declared budget is invalid`);
+    }
+    // M1 visuals are procedural. The only per-SKU resource shipped today is its manifest;
+    // every byte of that payload, including its gzip form, must fit its declared envelope.
+    const rawBytes = content.byteLength;
+    const gzipBytes = gzipSync(content, { level: 9 }).byteLength;
+    const declaredBudgetBytes = manifest.bundleBudgetKb * 1024;
+    if (rawBytes > SKU_BUDGET_LIMIT_BYTES || gzipBytes > SKU_BUDGET_LIMIT_BYTES || rawBytes > declaredBudgetBytes || gzipBytes > declaredBudgetBytes) {
+      throw new Error(`${label} SKU ${manifest.id} payload ${formatKb(rawBytes)} raw / ${formatKb(gzipBytes)} gzip exceeds budget ${manifest.bundleBudgetKb} KB (hard limit ${SKU_BUDGET_LIMIT_KB} KB)`);
+    }
+    payloads.push({
+      id: manifest.id,
+      placement: item.placement,
+      declaredBudgetKb: manifest.bundleBudgetKb,
+      payload: 'manifest.json + runtime-procedural visuals',
+      rawBytes,
+      gzipBytes,
+      limitBytes: declaredBudgetBytes,
+      withinBudget: true,
+    });
+  }
+  return payloads;
+}
+
 async function buildWeb() {
   const { build: viteBuild } = await import('vite');
   await viteBuild({
@@ -75,17 +108,21 @@ async function buildWeb() {
   if (code.includes('createInnerAudioContext') || code.includes('WeChatBridge')) {
     throw new Error('Web target leaked WeChat adapter code; check TARGET_PLATFORM tree-shaking');
   }
+  const skuBudgets = await measureSkuPayloads('Web');
   const report = {
     target: 'web',
     generatedAt: new Date().toISOString(),
     outDir: relative(root, outDir),
     mainPackage: total,
     treeShaking: { wechatAdapterPresent: false },
+    skuBudgets,
+    skuBudgetLimitKb: SKU_BUDGET_LIMIT_KB,
   };
   const reportDir = join(root, 'dist/_reports');
   await mkdir(reportDir, { recursive: true });
   await writeFile(join(reportDir, 'build-web.json'), `${JSON.stringify(report, null, 2)}\n`);
   console.log(`[build:web] main package raw ${formatKb(total.rawBytes)} (${total.rawBytes} bytes), per-file gzip sum ${formatKb(total.gzipBytes)}; budget 2.80 MB OK`);
+  console.log(`[build:web] ${skuBudgets.length} SKU payloads within their declared budgets (hard limit ${SKU_BUDGET_LIMIT_KB} KB)`);
 }
 
 async function buildWx() {
@@ -122,7 +159,7 @@ async function buildWx() {
 
   const catalog = JSON.parse(await readFile(join(root, 'apps/minigame/assets/skus/catalog.json'), 'utf8'));
   const subpackages = [];
-  const skuReport = [];
+  const payloads = await measureSkuPayloads('WeChat');
   for (const item of catalog.items) {
     const manifestPath = join(root, 'apps/minigame/assets', item.entry);
     const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
@@ -130,19 +167,28 @@ async function buildWx() {
       throw new Error(`SKU ${manifest.id} declares ${manifest.bundleBudgetKb} KB, above ${SKU_BUDGET_LIMIT_KB} KB`);
     }
     if (item.placement === 'main') {
-      skuReport.push({ id: manifest.id, placement: 'main', declaredBudgetKb: manifest.bundleBudgetKb });
       continue;
     }
     const destination = join(outDir, 'skus', manifest.id, 'manifest.json');
     await mkdir(dirname(destination), { recursive: true });
     await cp(manifestPath, destination);
     subpackages.push({ name: `sku_${manifest.id}`, root: `skus/${manifest.id}/` });
-    skuReport.push({
-      id: manifest.id,
-      placement: 'subpackage',
-      declaredBudgetKb: manifest.bundleBudgetKb,
-      packagedBytes: (await stat(destination)).size,
-    });
+  }
+  const skuReport = [];
+  for (const item of catalog.items) {
+    if (item.placement === 'main') {
+      skuReport.push(payloads.find((payload) => payload.id === item.id));
+      continue;
+    }
+    const packaged = await measure(await listFiles(join(outDir, 'skus', item.id)));
+    const declaredKb = payloads.find((payload) => payload.id === item.id).declaredBudgetKb;
+    const declaredBudgetBytes = declaredKb * 1024;
+    if (packaged.rawBytes > SKU_BUDGET_LIMIT_BYTES || packaged.gzipBytes > SKU_BUDGET_LIMIT_BYTES || packaged.rawBytes > declaredBudgetBytes || packaged.gzipBytes > declaredBudgetBytes) {
+      throw new Error(`WeChat SKU ${item.id} subpackage ${formatKb(packaged.rawBytes)} raw / ${formatKb(packaged.gzipBytes)} gzip exceeds budget ${declaredKb} KB`);
+    }
+    const measured = { ...payloads.find((payload) => payload.id === item.id), files: packaged.files, rawBytes: packaged.rawBytes, gzipBytes: packaged.gzipBytes };
+    skuReport.push(measured);
+    console.log(`[build:wx] SKU ${item.id} subpackage raw ${formatKb(packaged.rawBytes)}, gzip ${formatKb(packaged.gzipBytes)}; budget ${declaredKb} KB OK`);
   }
   const mainSkuIds = catalog.items.filter((item) => item.placement === 'main').map((item) => item.id);
   if (mainSkuIds.length !== 2) {
@@ -178,6 +224,7 @@ async function buildWx() {
       total: subpackageMeasurement,
     },
     skuBudgets: skuReport,
+    skuBudgetLimitKb: SKU_BUDGET_LIMIT_KB,
     treeShaking: { webAdapterPresent: false, wxAdapterPresent: true },
   };
   const reportDir = join(root, 'dist/_reports');

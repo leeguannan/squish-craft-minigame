@@ -1,0 +1,149 @@
+import * as THREE from 'three';
+import type { IPlatformBridge } from '@squish-craft/platform-adapters';
+import type { SkuVisual } from '@squish-craft/sku-schema';
+
+interface PrintCanvas {
+  width: number;
+  height: number;
+  getContext(contextId: '2d'): CanvasRenderingContext2D | null;
+}
+
+export interface FilmPrintArtwork {
+  readonly texture: THREE.CanvasTexture;
+  dispose(): void;
+}
+
+/** Matches the outer 2.116 × 2.256 pouch so type never stretches. */
+const ART_WIDTH = 1024;
+const ART_HEIGHT = 1092;
+const DISPLAY_FONT = '"PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif';
+const LATIN_FONT = '"Avenir Next", "Helvetica Neue", Arial, sans-serif';
+
+function trackedWidth(ctx: CanvasRenderingContext2D, text: string, tracking: number): number {
+  let width = 0;
+  for (const glyph of text) {
+    width += ctx.measureText(glyph).width + tracking;
+  }
+  return Math.max(0, width - tracking);
+}
+
+function drawTracked(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  centerX: number,
+  y: number,
+  tracking: number,
+): void {
+  const width = trackedWidth(ctx, text, tracking);
+  let x = centerX - width * 0.5;
+  ctx.textAlign = 'left';
+  for (const glyph of text) {
+    ctx.fillText(glyph, x, y);
+    x += ctx.measureText(glyph).width + tracking;
+  }
+}
+
+function rgbaFromHex(hex: string, alpha: number): string {
+  const value = Number.parseInt(hex.slice(1), 16);
+  const r = (value >> 16) & 255;
+  const g = (value >> 8) & 255;
+  const b = value & 255;
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function roundedPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
+  const radius = Math.min(r, w * 0.5, h * 0.5);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+}
+
+/**
+ * Sparse flexographic print on the clear front web: one large centred title,
+ * a small tracked Latin line, and one vermilion seal just to its right.
+ * Coordinates are resolved from the manifest; the artwork is generated once.
+ */
+export function createFilmPrintArtwork(
+  bridge: IPlatformBridge,
+  visual: SkuVisual,
+): FilmPrintArtwork {
+  const surface = bridge.createCanvas({ fullscreen: false });
+  const canvas = surface.native as PrintCanvas;
+  canvas.width = ART_WIDTH;
+  canvas.height = ART_HEIGHT;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('2D canvas context is required to rasterise the pouch print');
+
+  ctx.clearRect(0, 0, ART_WIDTH, ART_HEIGHT);
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+
+  // Main title: three or four heavy display glyphs, 约 36–38% of bag width.
+  const title = visual.printTitle;
+  const titleSize = title.length <= 3 ? 122 : 98;
+  const titleTracking = title.length <= 3 ? 7 : 4;
+  ctx.font = `900 ${titleSize}px ${DISPLAY_FONT}`;
+  ctx.fillStyle = rgbaFromHex(visual.inkColor, 0.84);
+  drawTracked(ctx, title, ART_WIDTH * 0.5, 636, titleTracking);
+
+  // Small Latin subline, optically centred as a pair with the seal on its right.
+  const subtitle = visual.printSubtitle.toUpperCase();
+  const subtitleSize = subtitle.length > 12 ? 27 : 30;
+  const subtitleTracking = 8.5;
+  ctx.font = `800 ${subtitleSize}px ${LATIN_FONT}`;
+  const subtitleWidth = trackedWidth(ctx, subtitle, subtitleTracking);
+  const sealSize = 88;
+  const gap = 42;
+  const subtitleCentre = ART_WIDTH * 0.5 - (sealSize + gap) * 0.34;
+  ctx.fillStyle = rgbaFromHex(visual.inkColor, 0.82);
+  drawTracked(ctx, subtitle, subtitleCentre, 726, subtitleTracking);
+
+  // A single small vermilion seal, vertically set and slightly hand-stamped.
+  const sealX = subtitleCentre + subtitleWidth * 0.5 + gap + sealSize * 0.5;
+  ctx.save();
+  ctx.translate(sealX, 721);
+  ctx.rotate(-0.052);
+  ctx.fillStyle = rgbaFromHex(visual.stampColor, 0.07);
+  roundedPath(ctx, -sealSize * 0.5, -sealSize * 0.5, sealSize, sealSize, 13);
+  ctx.fill();
+  ctx.strokeStyle = rgbaFromHex(visual.stampColor, 0.89);
+  ctx.lineWidth = 5.2;
+  roundedPath(ctx, -sealSize * 0.5, -sealSize * 0.5, sealSize, sealSize, 13);
+  ctx.stroke();
+  ctx.lineWidth = 1.7;
+  roundedPath(ctx, -sealSize * 0.5 + 7, -sealSize * 0.5 + 7, sealSize - 14, sealSize - 14, 8);
+  ctx.stroke();
+  ctx.fillStyle = rgbaFromHex(visual.stampColor, 0.91);
+  ctx.font = `900 34px ${DISPLAY_FONT}`;
+  const sealGlyphs = Array.from(visual.sealText);
+  const lineGap = 35;
+  const top = -((sealGlyphs.length - 1) * lineGap) * 0.5 + 1;
+  for (let i = 0; i < sealGlyphs.length; i++) {
+    ctx.fillText(sealGlyphs[i]!, 0, top + i * lineGap);
+  }
+  ctx.restore();
+
+  const texture = new THREE.CanvasTexture(canvas as unknown as HTMLCanvasElement);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.generateMipmaps = false;
+  texture.premultiplyAlpha = false;
+  texture.needsUpdate = true;
+  return {
+    texture,
+    dispose(): void {
+      texture.dispose();
+      canvas.width = 1;
+      canvas.height = 1;
+    },
+  };
+}

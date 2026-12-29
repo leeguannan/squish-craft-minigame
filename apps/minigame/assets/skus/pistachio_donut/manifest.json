@@ -7,7 +7,12 @@
   "stampText": "脆淋",
   "category": "crispy",
   "monetizationTier": "rewarded_ad",
-  "bagStyle": { "widthRatio": 0.82, "heightRatio": 0.72, "sealPattern": "rippled_vacuum", "wrinkleIntensity": 0.8 },
+  "bagStyle": {
+    "widthRatio": 0.82,
+    "heightRatio": 0.72,
+    "sealPattern": "rippled_vacuum",
+    "wrinkleIntensity": 0.8
+  },
   "physics": {
     "hasCrust": true,
     "crustShardCount": 64,
@@ -18,13 +23,42 @@
     "stretchCohesion": 0.3,
     "colorMixRate": 0.45
   },
-  "particles": { "type": "pistachio_crumbs", "label": "开心果碎粒", "count": 110, "radiusPx": 3.4, "drag": 0.8 },
-  "audio": { "bagProfile": "opp_crisp_v1", "crustPool": "glaze_crack", "coreProfile": "soft_dough" },
+  "particles": {
+    "type": "pistachio_crumbs",
+    "label": "开心果碎粒",
+    "count": 110,
+    "radiusPx": 3.4,
+    "drag": 0.8
+  },
+  "audio": {
+    "bagProfile": "opp_crisp_v1",
+    "crustPool": "glaze_crack",
+    "coreProfile": "soft_dough"
+  },
   "guidance": {
     "initial": "压裂巧克力糖衣，揉开开心果酱",
     "cracked": "双指捏拢甜甜圈边缘",
     "kneading": "指腹打圈，把淋面与软面团揉在一起",
     "mastered": "糖衣麸皮与果酱已揉匀，随时重捏复原"
   },
-  "bundleBudgetKb": 250
+  "bundleBudgetKb": 250,
+  "visual": {
+    "bodyColor": "#f4cfa0",
+    "coreColor": "#b6d979",
+    "crustColor": "#f19aa2",
+    "crustShadeColor": "#b85e6c",
+    "crumbColors": [
+      "#6d9d47",
+      "#a5c97a",
+      "#f7e5c1"
+    ],
+    "plasticTint": "#fff8f0",
+    "inkColor": "#493022",
+    "stampColor": "#b3384c",
+    "particleAspect": 1.35,
+    "gloss": 0.7,
+    "printTitle": "开心果甜甜圈",
+    "printSubtitle": "PISTACHIO DONUT",
+    "sealText": "脆淋"
+  }
 }

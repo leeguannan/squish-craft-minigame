@@ -7,7 +7,12 @@
   "stampText": "流心",
   "category": "crispy",
   "monetizationTier": "free",
-  "bagStyle": { "widthRatio": 0.78, "heightRatio": 0.62, "sealPattern": "serrated_clear", "wrinkleIntensity": 0.85 },
+  "bagStyle": {
+    "widthRatio": 0.78,
+    "heightRatio": 0.62,
+    "sealPattern": "serrated_clear",
+    "wrinkleIntensity": 0.85
+  },
   "physics": {
     "hasCrust": true,
     "crustShardCount": 64,
@@ -18,13 +23,42 @@
     "stretchCohesion": 0.35,
     "colorMixRate": 0.65
   },
-  "particles": { "type": "salt_sprinkles", "label": "彩糖珠与金星亮片", "count": 110, "radiusPx": 4.5, "drag": 0.84 },
-  "audio": { "bagProfile": "opp_crisp_v1", "crustPool": "eggshell_crack", "coreProfile": "lava_squelch" },
+  "particles": {
+    "type": "salt_sprinkles",
+    "label": "彩糖珠与金星亮片",
+    "count": 110,
+    "radiusPx": 4.5,
+    "drag": 0.84
+  },
+  "audio": {
+    "bagProfile": "opp_crisp_v1",
+    "crustPool": "eggshell_crack",
+    "coreProfile": "lava_squelch"
+  },
   "guidance": {
     "initial": "捏裂青壳，挤出咸蛋黄",
     "cracked": "沿裂缝挤，把流心推开",
     "kneading": "双指轻拢慢捏，感受流心回涌",
     "mastered": "把蛋黄与流心揉匀，随时重捏复原"
   },
-  "bundleBudgetKb": 260
+  "bundleBudgetKb": 260,
+  "visual": {
+    "bodyColor": "#ffe4a0",
+    "coreColor": "#ff5a10",
+    "crustColor": "#529d95",
+    "crustShadeColor": "#286b66",
+    "crumbColors": [
+      "#fff9e8",
+      "#ffe7a6",
+      "#ffd36a"
+    ],
+    "plasticTint": "#f2fff8",
+    "inkColor": "#0f2f2c",
+    "stampColor": "#b4231d",
+    "particleAspect": 1.65,
+    "gloss": 0.72,
+    "printTitle": "咸鸭蛋",
+    "printSubtitle": "SALTED EGG",
+    "sealText": "流心"
+  }
 }

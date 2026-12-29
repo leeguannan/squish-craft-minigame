@@ -12,11 +12,14 @@ function showBootError(error: unknown): void {
 
 try {
   const game = new Game(createBridge());
-  const overlay = new DomDebugOverlay(game, getMainPackageSku(DEFAULT_SKU_ID));
+  // Normal preview carries the developer HUD and live coach. `?clean=1`
+  // hides that whole HTML layer and leaves only the canvas + in-game pill.
+  const cleanMode = new URLSearchParams(window.location.search).has('clean');
+  const overlay = cleanMode ? null : new DomDebugOverlay(game, getMainPackageSku(DEFAULT_SKU_ID));
   game.start();
-  // Expose read-only diagnostics for browser-based M0 acceptance measurements.
+  // Expose diagnostics for real-browser acceptance measurements.
   (window as unknown as { __squishGame?: Game }).__squishGame = game;
-  (window as unknown as { __squishOverlay?: DomDebugOverlay }).__squishOverlay = overlay;
+  (window as unknown as { __squishOverlay?: DomDebugOverlay | null }).__squishOverlay = overlay;
 } catch (error) {
   showBootError(error);
   throw error;

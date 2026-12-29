@@ -15,6 +15,7 @@
     "category",
     "monetizationTier",
     "bagStyle",
+    "visual",
     "physics",
     "particles",
     "audio",
@@ -39,6 +40,32 @@
         "heightRatio": { "type": "number", "minimum": 0.2, "maximum": 1.5 },
         "sealPattern": { "enum": ["serrated_clear", "smooth_clear", "heat_sealed", "rippled_vacuum"] },
         "wrinkleIntensity": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "visual": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bodyColor", "coreColor", "crustColor", "crustShadeColor", "crumbColors", "plasticTint", "inkColor", "stampColor", "printTitle", "printSubtitle", "sealText", "particleAspect", "gloss"],
+      "properties": {
+        "bodyColor": { "$ref": "#/$defs/hexColor" },
+        "coreColor": { "$ref": "#/$defs/hexColor" },
+        "crustColor": { "$ref": "#/$defs/hexColor" },
+        "crustShadeColor": { "$ref": "#/$defs/hexColor" },
+        "crumbColors": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/hexColor" }
+        },
+        "plasticTint": { "$ref": "#/$defs/hexColor" },
+        "inkColor": { "$ref": "#/$defs/hexColor" },
+        "stampColor": { "$ref": "#/$defs/hexColor" },
+        "printTitle": { "type": "string", "minLength": 1, "maxLength": 18 },
+        "printSubtitle": { "type": "string", "minLength": 1, "maxLength": 28 },
+        "sealText": { "type": "string", "minLength": 1, "maxLength": 4 },
+        "particleAspect": { "type": "number", "minimum": 0.35, "maximum": 3.2 },
+        "gloss": { "type": "number", "minimum": 0, "maximum": 1 }
       }
     },
     "physics": {
@@ -157,6 +184,7 @@
   "$defs": {
     "id": { "type": "string", "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$", "maxLength": 48 },
     "token": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$", "minLength": 1, "maxLength": 48 },
+    "hexColor": { "type": "string", "pattern": "^#[0-9a-f]{6}$", "minLength": 7, "maxLength": 7 },
     "englishLabel": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9 /-]*$", "minLength": 1, "maxLength": 40 }
   }
 }

@@ -55,6 +55,9 @@ export interface PinchGestureEvent {
   readonly spread: number;
   /** Angular change in radians for this event. */
   readonly rotation: number;
+  /** Unit direction from the primary finger to the secondary finger (local gesture space). */
+  readonly axisX: number;
+  readonly axisY: number;
   /** Rate of distance change in normalised units per second. */
   readonly velocity: number;
   readonly durationMs: number;
@@ -116,6 +119,8 @@ class MutablePinchEvent implements PinchGestureEvent {
   scale = 1;
   spread = 0;
   rotation = 0;
+  axisX = 1;
+  axisY = 0;
   velocity = 0;
   durationMs = 0;
   activePointers = 0;
@@ -380,6 +385,8 @@ export class GestureDispatcher {
     p.scale = this.pinchLastDistance > MIN_SCALE_DISTANCE ? distance / this.pinchLastDistance : 1;
     p.spread = distance - this.pinchLastDistance;
     p.rotation = normalizeAngleDelta(angle - this.pinchLastAngle);
+    p.axisX = distance > 1e-9 ? dx / distance : 1;
+    p.axisY = distance > 1e-9 ? dy / distance : 0;
     p.velocity = fixedVelocity !== null ? fixedVelocity : dtSec > 0.0001 ? (distance - this.pinchLastDistance) / dtSec : 0;
     p.durationMs = timeMs - this.pinchStartTimeMs;
     p.activePointers = phase === 'end' ? 1 : 2;

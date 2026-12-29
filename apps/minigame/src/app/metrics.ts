@@ -52,6 +52,21 @@ export interface RuntimeMetrics {
   paused: boolean;
   disposed: boolean;
   audioBackend: string;
+  physicsStepMs: number;
+  physicsStepMsAvg: number;
+  physicsStepMsMax: number;
+  physicsSteps: number;
+  physicsVolumeError: number;
+  physicsMaxHeightDeviation: number;
+  shardsTotal: number;
+  shardsDetached: number;
+  particleCount: number;
+  particleCapacity: number;
+  gridColumns: number;
+  gridRows: number;
+  qualityTier: string;
+  resetCount: number;
+  lastResetAtStep: number;
 }
 
 export function createRuntimeMetrics(
@@ -86,5 +101,20 @@ export function createRuntimeMetrics(
     paused: true,
     disposed: false,
     audioBackend: '未启用',
+    physicsStepMs: 0,
+    physicsStepMsAvg: 0,
+    physicsStepMsMax: 0,
+    physicsSteps: 0,
+    physicsVolumeError: 0,
+    physicsMaxHeightDeviation: 0,
+    shardsTotal: 0,
+    shardsDetached: 0,
+    particleCount: 0,
+    particleCapacity: 0,
+    gridColumns: 0,
+    gridRows: 0,
+    qualityTier: 'high',
+    resetCount: 0,
+    lastResetAtStep: 0,
   };
 }

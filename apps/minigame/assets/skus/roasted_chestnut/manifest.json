@@ -7,7 +7,12 @@
   "stampText": "开口",
   "category": "fruity",
   "monetizationTier": "free",
-  "bagStyle": { "widthRatio": 0.76, "heightRatio": 0.64, "sealPattern": "heat_sealed", "wrinkleIntensity": 0.86 },
+  "bagStyle": {
+    "widthRatio": 0.76,
+    "heightRatio": 0.64,
+    "sealPattern": "heat_sealed",
+    "wrinkleIntensity": 0.86
+  },
   "physics": {
     "hasCrust": true,
     "crustShardCount": 56,
@@ -18,13 +23,42 @@
     "stretchCohesion": 0.35,
     "colorMixRate": 0.42
   },
-  "particles": { "type": "osmanthus_caramel", "label": "桂花焦糖砂", "count": 105, "radiusPx": 2.8, "drag": 0.7 },
-  "audio": { "bagProfile": "opp_crisp_v1", "crustPool": "chestnut_pop", "coreProfile": "paste_knead" },
+  "particles": {
+    "type": "osmanthus_caramel",
+    "label": "桂花焦糖砂",
+    "count": 105,
+    "radiusPx": 2.8,
+    "drag": 0.7
+  },
+  "audio": {
+    "bagProfile": "opp_crisp_v1",
+    "crustPool": "chestnut_pop",
+    "coreProfile": "paste_knead"
+  },
   "guidance": {
     "initial": "一颗一颗挤出栗仁",
     "cracked": "按住拖动，碾碎三颗板栗壳",
     "kneading": "沿裂口挤出栗仁，再双指轻捏",
     "mastered": "把栗仁和焦糖砂揉匀，随时重捏复原"
   },
-  "bundleBudgetKb": 265
+  "bundleBudgetKb": 265,
+  "visual": {
+    "bodyColor": "#e7b86a",
+    "coreColor": "#f5d286",
+    "crustColor": "#7b442c",
+    "crustShadeColor": "#3f2117",
+    "crumbColors": [
+      "#f2c76e",
+      "#b36b36",
+      "#fff0bf"
+    ],
+    "plasticTint": "#fff9ed",
+    "inkColor": "#42251b",
+    "stampColor": "#9d3026",
+    "particleAspect": 1.1,
+    "gloss": 0.34,
+    "printTitle": "糖炒栗子",
+    "printSubtitle": "CHESTNUT",
+    "sealText": "开口"
+  }
 }

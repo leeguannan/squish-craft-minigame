@@ -7,7 +7,12 @@
   "stampText": "慢回弹",
   "category": "creamy",
   "monetizationTier": "free",
-  "bagStyle": { "widthRatio": 0.7, "heightRatio": 0.82, "sealPattern": "smooth_clear", "wrinkleIntensity": 0.7 },
+  "bagStyle": {
+    "widthRatio": 0.7,
+    "heightRatio": 0.82,
+    "sealPattern": "smooth_clear",
+    "wrinkleIntensity": 0.7
+  },
   "physics": {
     "hasCrust": false,
     "crustShardCount": 0,
@@ -18,13 +23,42 @@
     "stretchCohesion": 0.62,
     "colorMixRate": 0.05
   },
-  "particles": { "type": "none", "label": "无颗粒纯质", "count": 0, "radiusPx": 0, "drag": 0 },
-  "audio": { "bagProfile": "opp_soft_v1", "crustPool": null, "coreProfile": "memory_foam_puff" },
+  "particles": {
+    "type": "none",
+    "label": "无颗粒纯质",
+    "count": 0,
+    "radiusPx": 0,
+    "drag": 0
+  },
+  "audio": {
+    "bagProfile": "opp_soft_v1",
+    "crustPool": null,
+    "coreProfile": "memory_foam_puff"
+  },
   "guidance": {
     "initial": "深按奶砖中央，静看 2 秒慢回弹",
     "cracked": "慢慢加力，感受奶砖在指腹下塌陷",
     "kneading": "双指向外拉长，再慢慢松手",
     "mastered": "适合睡前放空的柔和手感"
   },
-  "bundleBudgetKb": 185
+  "bundleBudgetKb": 185,
+  "visual": {
+    "bodyColor": "#fff3d6",
+    "coreColor": "#fffaf0",
+    "crustColor": "#fff8e8",
+    "crustShadeColor": "#e4cba5",
+    "crumbColors": [
+      "#ffffff",
+      "#fff1d6",
+      "#f6dcae"
+    ],
+    "plasticTint": "#f7fcff",
+    "inkColor": "#36505a",
+    "stampColor": "#2e6d8a",
+    "particleAspect": 1,
+    "gloss": 0.5,
+    "printTitle": "纯奶砖",
+    "printSubtitle": "MILK BRICK",
+    "sealText": "慢回弹"
+  }
 }

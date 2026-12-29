@@ -7,7 +7,12 @@
   "stampText": "焦糖",
   "category": "crispy",
   "monetizationTier": "share_or_ad",
-  "bagStyle": { "widthRatio": 0.8, "heightRatio": 0.58, "sealPattern": "serrated_clear", "wrinkleIntensity": 0.86 },
+  "bagStyle": {
+    "widthRatio": 0.8,
+    "heightRatio": 0.58,
+    "sealPattern": "serrated_clear",
+    "wrinkleIntensity": 0.86
+  },
   "physics": {
     "hasCrust": true,
     "crustShardCount": 68,
@@ -18,13 +23,42 @@
     "stretchCohesion": 0.55,
     "colorMixRate": 0.5
   },
-  "particles": { "type": "cinnamon_sugar", "label": "肉桂糖粒", "count": 90, "radiusPx": 3, "drag": 0.74 },
-  "audio": { "bagProfile": "opp_crisp_v1", "crustPool": "pastry_crumble", "coreProfile": "jam_squelch" },
+  "particles": {
+    "type": "cinnamon_sugar",
+    "label": "肉桂糖粒",
+    "count": 90,
+    "radiusPx": 3,
+    "drag": 0.74
+  },
+  "audio": {
+    "bagProfile": "opp_crisp_v1",
+    "crustPool": "pastry_crumble",
+    "coreProfile": "jam_squelch"
+  },
   "guidance": {
     "initial": "压碎焦糖酥壳，挤出苹果肉桂馅",
     "cracked": "顺着果酱慢慢揉推",
     "kneading": "双指轻轻拉长，把糖粒揉进果馅",
     "mastered": "酥皮、果肉与肉桂已融合，随时重捏复原"
   },
-  "bundleBudgetKb": 240
+  "bundleBudgetKb": 240,
+  "visual": {
+    "bodyColor": "#f4c56d",
+    "coreColor": "#d7432f",
+    "crustColor": "#d99a4e",
+    "crustShadeColor": "#965421",
+    "crumbColors": [
+      "#f4e1ad",
+      "#b77635",
+      "#b74c34"
+    ],
+    "plasticTint": "#fffaf2",
+    "inkColor": "#4c2b1b",
+    "stampColor": "#ad2d24",
+    "particleAspect": 1.3,
+    "gloss": 0.38,
+    "printTitle": "脆皮苹果派",
+    "printSubtitle": "APPLE PIE",
+    "sealText": "焦糖"
+  }
 }

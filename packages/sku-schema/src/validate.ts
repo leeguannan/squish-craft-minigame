@@ -11,6 +11,7 @@ const ID_PATTERN = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
 const TOKEN_PATTERN = /^[a-z][a-z0-9_]*$/;
 const LABEL_PATTERN = /^[A-Z0-9][A-Z0-9 /-]*$/;
 const SEAL_PATTERNS = ['serrated_clear', 'smooth_clear', 'heat_sealed', 'rippled_vacuum'] as const;
+const HEX_COLOR = /^#[0-9a-f]{6}$/;
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -185,6 +186,72 @@ function validatePhysics(sink: IssueSink, value: unknown, path: string): void {
   if ('colorMixRate' in section) readNumber(sink, section.colorMixRate, `${path}.colorMixRate`, L.colorMixMin, L.colorMixMax);
 }
 
+function validateVisual(sink: IssueSink, value: unknown, path: string): void {
+  const section = child(sink, value, path);
+  if (!section) return;
+  inspectKeys(sink, section, path, [
+    'bodyColor',
+    'coreColor',
+    'crustColor',
+    'crustShadeColor',
+    'crumbColors',
+    'plasticTint',
+    'inkColor',
+    'stampColor',
+    'printTitle',
+    'printSubtitle',
+    'sealText',
+    'particleAspect',
+    'gloss',
+  ]);
+  for (const key of ['bodyColor', 'coreColor', 'crustColor', 'crustShadeColor', 'plasticTint', 'inkColor', 'stampColor'] as const) {
+    if (key in section) readString(sink, section[key], `${path}.${key}`, { pattern: HEX_COLOR, min: 7, max: 7 });
+  }
+  if ('crumbColors' in section) {
+    const colors = section.crumbColors;
+    if (!Array.isArray(colors)) {
+      sink.add(`${path}.crumbColors`, 'type_array', 'must be an array of 3 hex colours');
+    } else if (colors.length !== 3) {
+      sink.add(`${path}.crumbColors`, 'length', 'must declare exactly 3 crumb colours');
+    } else {
+      for (let i = 0; i < colors.length; i++) {
+        readString(sink, colors[i], `${path}.crumbColors[${i}]`, { pattern: HEX_COLOR, min: 7, max: 7 });
+      }
+      if (new Set(colors).size !== colors.length) {
+        sink.add(`${path}.crumbColors`, 'unique_items', 'crumb colours must be distinct');
+      }
+    }
+  }
+  if ('particleAspect' in section) {
+    readNumber(sink, section.particleAspect, `${path}.particleAspect`, L.particleAspectMin, L.particleAspectMax);
+  }
+  if ('printTitle' in section) {
+    const value = section.printTitle;
+    readString(sink, typeof value === 'string' ? value.trim() : value, `${path}.printTitle`, {
+      min: L.printTitleMin,
+      max: L.printTitleMax,
+      pattern: /^[^\u0000-\u001f\u007f]+$/,
+    });
+  }
+  if ('printSubtitle' in section) {
+    const value = section.printSubtitle;
+    readString(sink, typeof value === 'string' ? value.trim() : value, `${path}.printSubtitle`, {
+      min: L.printSubtitleMin,
+      max: L.printSubtitleMax,
+      pattern: /^[^\u0000-\u001f\u007f]+$/,
+    });
+  }
+  if ('sealText' in section) {
+    const value = section.sealText;
+    readString(sink, typeof value === 'string' ? value.trim() : value, `${path}.sealText`, {
+      min: L.sealTextMin,
+      max: L.sealTextMax,
+      pattern: /^[^\u0000-\u001f\u007f]+$/,
+    });
+  }
+  if ('gloss' in section) readNumber(sink, section.gloss, `${path}.gloss`, L.glossMin, L.glossMax);
+}
+
 function validateParticles(sink: IssueSink, value: unknown, path: string): void {
   const section = child(sink, value, path);
   if (!section) return;
@@ -262,6 +329,7 @@ export function validateSkuManifest(input: unknown): ValidationResult {
     'category',
     'monetizationTier',
     'bagStyle',
+    'visual',
     'physics',
     'particles',
     'audio',
@@ -279,6 +347,7 @@ export function validateSkuManifest(input: unknown): ValidationResult {
   if ('category' in input) readEnum(sink, input.category, '$.category', SKU_CATEGORIES);
   if ('monetizationTier' in input) readEnum(sink, input.monetizationTier, '$.monetizationTier', MONETIZATION_TIERS);
   if ('bagStyle' in input) validateBagStyle(sink, input.bagStyle, '$.bagStyle');
+  if ('visual' in input) validateVisual(sink, input.visual, '$.visual');
   if ('physics' in input) validatePhysics(sink, input.physics, '$.physics');
   if ('particles' in input) validateParticles(sink, input.particles, '$.particles');
   const hasCrust = readCrustFlag(input.physics);

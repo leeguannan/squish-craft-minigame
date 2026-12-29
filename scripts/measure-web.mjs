@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 /**
- * Real-browser M0 acceptance probe for dist/web. Uses only Node built-ins:
+ * Real-browser acceptance probe for dist/web. Uses only Node built-ins:
  * a local static server, headless Chrome and the DevTools protocol.
  * CHROME_PATH may point at any recent Chrome/Chromium binary.
  */
 import http from 'node:http';
 import net from 'node:net';
-import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 
@@ -15,6 +15,11 @@ const ROOT = resolve(import.meta.dirname, '..');
 const WEB_ROOT = join(ROOT, 'dist', 'web');
 const REPORT_DIR = join(ROOT, 'dist', '_reports');
 const SCREENSHOT = join(REPORT_DIR, 'web-preview.png');
+const PRESS_SCREENSHOT = join(REPORT_DIR, 'web-press.png');
+const PINCH_SCREENSHOT = join(REPORT_DIR, 'web-pinch.png');
+const RESET_SCREENSHOT = join(REPORT_DIR, 'web-reset.png');
+const CLEAN_SCREENSHOT = join(REPORT_DIR, 'web-clean.png');
+const PLAYTHROUGH_VIDEO = join(REPORT_DIR, 'm1-playthrough.webm');
 const REPORT = join(REPORT_DIR, 'web-measure.json');
 const VIEWPORT = { width: 430, height: 932, deviceScaleFactor: Number(process.env.MEASURE_DSF ?? 2), mobile: true };
 const MIME = {
@@ -90,6 +95,7 @@ async function connectDevTools(port, chrome, stderr) {
   let nextId = 0;
   const pending = new Map();
   const runtimeErrors = [];
+  let screencastHandler = null;
   socket.addEventListener('message', (message) => {
     let packet;
     try { packet = JSON.parse(String(message.data)); } catch (error) {
@@ -109,6 +115,8 @@ async function connectDevTools(port, chrome, stderr) {
       runtimeErrors.push(details.exception?.description ?? details.text ?? 'unknown exception');
     } else if (packet.method === 'Log.entryAdded' && packet.params.entry.level === 'error') {
       runtimeErrors.push(`${packet.params.entry.text} (${packet.params.entry.url ?? 'page'})`);
+    } else if (packet.method === 'Page.screencastFrame' && screencastHandler) {
+      screencastHandler(packet.params);
     }
   });
   const send = (method, params = {}) => new Promise((resolveCall, rejectCall) => {
@@ -125,7 +133,7 @@ async function connectDevTools(port, chrome, stderr) {
       rejectCall(error);
     }
   });
-  return { socket, send, runtimeErrors };
+  return { socket, send, runtimeErrors, setScreencastHandler(handler) { screencastHandler = handler; } };
 }
 
 async function main() {
@@ -197,15 +205,99 @@ async function main() {
       });
     })()`;
     const snapshot = async () => JSON.parse(await evaluate(snapshotExpression));
-    await sleep(1800);
+    const screenshotTelemetry = {};
+    const recordShot = async (name, state) => {
+      const field = (label) => state.domOverlay?.match(new RegExp(`(?:^|\\n)${label}\\n([^\\n]+)`))?.[1]?.trim() ?? null;
+      screenshotTelemetry[name] = {
+        hud: { fps: field('FPS'), frameMs: field('FRAME'), drawCalls: field('DRAW CALLS'), shell: field('SHELL') },
+        metrics: {
+          fps: state.metrics.fps, frameMsAvg: state.metrics.frameMsAvg, frameCount: state.metrics.frameCount,
+          shardsDetached: state.metrics.shardsDetached, shardsTotal: state.metrics.shardsTotal,
+          tier: state.metrics.qualityTier, activePointers: state.metrics.activePointers,
+        },
+      };
+    };
+    const physicsSummary = async () => evaluate(`(() => {
+      const game = window.__squishGame;
+      const p = game.physics;
+      let minHeight = Infinity, maxHeight = -Infinity, maxMix = 0, attached = 0, moved = 0;
+      let maxParticleDrift = 0, maxOffset = 0, maxSpeed = 0;
+      for (let i = 0; i < p.heightField.length; i++) {
+        const h = p.heightField[i];
+        if (h < minHeight) minHeight = h;
+        if (h > maxHeight) maxHeight = h;
+        if (p.mix[i] > maxMix) maxMix = p.mix[i];
+        if (i < p.shardAttached.length && p.shardAttached[i] === 1) attached++;
+        const speed = Math.abs(p.heightVelocity[i]);
+        if (speed > maxSpeed) maxSpeed = speed;
+      }
+      for (let i = 0; i < p.nodeCount; i++) {
+        const r = Math.hypot(p.offsetX[i], p.offsetY[i]);
+        if (r > maxOffset) maxOffset = r;
+      }
+      for (let i = 0; i < p.particleCount; i++) {
+        const dx = p.particleX[i] - p.particleHomeX[i];
+        const dy = p.particleY[i] - p.particleHomeY[i];
+        const drift = Math.hypot(dx, dy);
+        if (drift > maxParticleDrift) maxParticleDrift = drift;
+        if (dx !== 0 || dy !== 0) moved++;
+      }
+      return {
+        tier: game.metrics.qualityTier, columns: p.nx, rows: p.ny,
+        step: p.stepIndex, timeSec: p.timeSec, detached: p.detachedCount, eventCount: p.eventCount,
+        shardCount: p.shardCount, attached, particleCount: p.particleCount, particlesMoved: moved,
+        maxParticleDrift, minHeight, maxHeight, maxHeightDeviation: p.getMaxHeightDeviation(),
+        maxOffset, maxMix, maxSpeed, maxPenetration: p.getMaxWallPenetration(), volumeError: p.volumeError,
+      };
+    })()`);
+    // Skip cold-start frames: wait until at least 20 rAF frames and one real
+    // FPS window have completed, and the 4 Hz DOM HUD has caught up. Capture
+    // the intact high tier before the slow software renderer triggers fallback.
+    let previewState = null;
+    for (let attempt = 0; attempt < 80; attempt++) {
+      const state = await snapshot();
+      if (state.metrics.qualityTier === 'high' && state.metrics.frameCount >= 20 && state.metrics.fps >= 20
+          && state.metrics.shardsDetached === 0 && /FPS\n(?!0\.0|1\.)/.test(state.domOverlay)) {
+        previewState = state;
+        break;
+      }
+      await sleep(35);
+    }
+    if (!previewState) throw new Error('Game did not complete a warm high-tier preview window before fallback');
+    const highShot = await send('Page.captureScreenshot', { format: 'png', fromSurface: true });
+    writeFileSync(SCREENSHOT, Buffer.from(highShot.data, 'base64'));
+    await recordShot('preview', await snapshot());
+    await sleep(350);
     const samples = [];
-    for (let index = 0; index < 6; index++) {
+    const samplingStartedAt = Date.now();
+    for (let index = 0; index < 16; index++) {
       const state = await snapshot();
       samples.push({ fps: state.metrics.fps, frameMsAvg: state.metrics.frameMsAvg, frameMsMax: state.metrics.frameMsMax,
-        frameCount: state.metrics.frameCount, drawCalls: state.metrics.drawCalls, triangles: state.metrics.triangles });
-      await sleep(550);
+        frameCount: state.metrics.frameCount, drawCalls: state.metrics.drawCalls, triangles: state.metrics.triangles,
+        tier: state.metrics.qualityTier, grid: `${state.metrics.gridColumns}x${state.metrics.gridRows}`,
+        particles: state.metrics.particleCount, capacity: state.metrics.particleCapacity,
+        physicsStepMsAvg: state.metrics.physicsStepMsAvg, atMs: Date.now() - samplingStartedAt });
+      await sleep(420);
+      const mediumSamples = samples.filter((sample) => sample.tier === 'medium').length;
+      const highSamples = samples.filter((sample) => sample.tier === 'high').length;
+      if (mediumSamples >= 4 && highSamples >= 1) break;
     }
-    const before = await snapshot();
+    const beforePhysics = await physicsSummary();
+    let before = await snapshot();
+    const softwareRenderer = /swiftshader|llvmpipe|software/i.test(String(before.gl.renderer));
+    if (softwareRenderer && before.metrics.qualityTier !== 'medium') {
+      // A slow software stack must exercise the automatic fallback before gameplay checks.
+      await sleep(1800);
+      before = await snapshot();
+    }
+    const autoDowngradeObserved = samples.some((sample) => sample.tier === 'medium') || before.metrics.qualityTier === 'medium';
+    let forcedFallback = false;
+    if (before.metrics.qualityTier === 'high') {
+      // On hardware that holds >=48 FPS the governor rightly stays high; still cover the medium path.
+      forcedFallback = await evaluate('window.__squishGame.downgradeQuality()');
+      await sleep(120);
+      before = await snapshot();
+    }
     const touch = (type, points) => send('Input.dispatchTouchEvent', {
       type, touchPoints: points.map(([x, y, id]) => ({ x, y, id, radiusX: 8, radiusY: 8, force: 1 })),
     });
@@ -216,31 +308,234 @@ async function main() {
     };
     const gestures = {};
     await touch('touchStart', [[170, 470, 1]]);
-    await sleep(70);
+    await sleep(80);
     gestures.singleStart = await gestureState();
-    await touch('touchMove', [[208, 500, 1]]);
-    await sleep(70);
+    // Press in, then push the dent around: crack the blue-green shell and drive the lava.
+    await touch('touchMove', [[196, 494, 1]]);
+    await sleep(80);
     gestures.singleMove = await gestureState();
+    for (const point of [[218, 506], [244, 496], [222, 510]]) {
+      await touch('touchMove', [point.concat(1)]);
+      await sleep(85);
+    }
+    await sleep(180);
+    const singleHoldPhysics = await physicsSummary();
+    const pressed = await snapshot();
+    const pressShot = await send('Page.captureScreenshot', { format: 'png', fromSurface: true });
+    writeFileSync(PRESS_SCREENSHOT, Buffer.from(pressShot.data, 'base64'));
+    await recordShot('press', pressed);
+    gestures.singleHold = {
+      activePointers: pressed.metrics.activePointers,
+      lastGesture: pressed.metrics.lastGesture,
+      physicsSteps: pressed.metrics.physicsSteps,
+      physicsVolumeError: pressed.metrics.physicsVolumeError,
+      shardsDetached: pressed.metrics.shardsDetached,
+      glError: pressed.gl.error,
+      physics: singleHoldPhysics,
+    };
     await touch('touchEnd', []);
     await sleep(70);
     gestures.singleEnd = await gestureState();
-    await touch('touchStart', [[160, 470, 11], [270, 470, 12]]);
-    await sleep(70);
+    await sleep(260);
+    const reboundPhysics = await physicsSummary();
+
+    // Two fingers squeeze inward (central bulge), then pull apart (tension + shard release).
+    await touch('touchStart', [[120, 486, 11], [320, 486, 12]]);
+    await sleep(90);
     gestures.pinchStart = await gestureState();
-    await touch('touchMove', [[118, 462, 11], [312, 478, 12]]);
-    await sleep(160);
+    await touch('touchMove', [[173, 480, 11], [267, 492, 12]]);
+    await sleep(170);
+    gestures.pinchInward = await gestureState();
+    const squeezePhysics = await physicsSummary();
+    await touch('touchMove', [[96, 468, 11], [348, 492, 12]]);
+    await sleep(210);
     gestures.pinchMove = await gestureState();
     const afterPinchMove = await snapshot();
-    await sleep(220);
+    const pinchPhysics = await physicsSummary();
+    await sleep(80);
+    const pinchShotState = await snapshot();
     const screenshotResult = await send('Page.captureScreenshot', { format: 'png', fromSurface: true });
-    writeFileSync(SCREENSHOT, Buffer.from(screenshotResult.data, 'base64'));
+    writeFileSync(PINCH_SCREENSHOT, Buffer.from(screenshotResult.data, 'base64'));
+    await recordShot('pinch', pinchShotState);
     await touch('touchEnd', []);
-    await sleep(100);
+    await sleep(120);
     gestures.afterRelease = await gestureState();
+    const afterPinchRelease = await physicsSummary();
+    const beforeReset = await snapshot();
+    const beforeResetPhysics = await physicsSummary();
+
+    // Hit the real in-canvas pill with a synthetic touch at its measured screen-space centre.
+    const safeBottom = await evaluate('window.__squishGame.bridge.getViewport().safeAreaBottom');
+    const compact = VIEWPORT.width <= 640;
+    const buttonWidth = Math.min(132, Math.max(110, VIEWPORT.width * 0.28));
+    const buttonHeight = buttonWidth * 160 / 384;
+    const resetX = VIEWPORT.width * 0.5;
+    const resetY = VIEWPORT.height - Math.max(compact ? 18 : 26, Number(safeBottom) + 12) - buttonHeight / 2;
+    const resetHit = await evaluate(`window.__squishGame.bagRenderer.hitTestResetButton(${resetX / VIEWPORT.width}, ${resetY / VIEWPORT.height})`);
+    const resetTouchId = 77;
+    await touch('touchStart', [[resetX, resetY, resetTouchId]]);
+    await sleep(95);
+    const whileResetHeld = await snapshot();
+    await touch('touchEnd', []);
+    await sleep(110);
+    const resetSnapshot = await snapshot();
+    const resetPhysics = await physicsSummary();
+    await sleep(220);
+    const resetShot = await send('Page.captureScreenshot', { format: 'png', fromSurface: true });
+    writeFileSync(RESET_SCREENSHOT, Buffer.from(resetShot.data, 'base64'));
+    const afterReset = await snapshot();
+    await recordShot('reset', afterReset);
+    // The production-like clean preview is a separate URL mode, not a CSS
+    // overlay applied to the evidence image. Confirm the debug DOM is absent.
+    await send('Page.navigate', { url: `http://127.0.0.1:${address.port}/?clean=1` });
+    await sleep(420);
+    let cleanReady = false;
+    for (let attempt = 0; attempt < 100; attempt++) {
+      try {
+        cleanReady = await evaluate('Boolean(window.__squishGame && window.__squishGame.isRunning && window.__squishOverlay === null)');
+        if (cleanReady) break;
+      } catch { /* old execution context is being replaced */ }
+      await sleep(100);
+    }
+    const cleanState = cleanReady ? JSON.parse(await evaluate(`JSON.stringify({
+      overlayExposed: window.__squishOverlay,
+      hudNodes: document.querySelectorAll('.hud').length,
+      metrics: window.__squishGame.metrics,
+    })`)) : null;
+    if (cleanState) {
+      await sleep(160);
+      const cleanShot = await send('Page.captureScreenshot', { format: 'png', fromSurface: true });
+      writeFileSync(CLEAN_SCREENSHOT, Buffer.from(cleanShot.data, 'base64'));
+    }
+    const cleanPreviewReady = cleanState?.overlayExposed === null && cleanState?.hudNodes === 0;
+    let recording = null;
+    if (process.env.MEASURE_RECORD === '1') {
+      // A second, clean pass captures the actual WebGL2 canvas and real touch
+      // choreography as DevTools screencast frames, then muxes them at their
+      // original cadence. Performance sampling above is never polluted by video.
+      const framesDir = mkdtempSync(join(tmpdir(), 'squish-record-'));
+      const frameTimes = [];
+      let frameIndex = 0;
+      devtools.setScreencastHandler((frame) => {
+        const file = `frame-${String(frameIndex++).padStart(6, '0')}.jpg`;
+        writeFileSync(join(framesDir, file), Buffer.from(frame.data, 'base64'));
+        frameTimes.push(typeof frame.timestamp === 'number' ? frame.timestamp : frame.metadata.timestamp);
+        void send('Page.screencastFrameAck', { sessionId: frame.sessionId }).catch(() => {});
+      });
+      await send('Page.startScreencast', {
+        format: 'jpeg', quality: 84, maxWidth: VIEWPORT.width, maxHeight: VIEWPORT.height, everyNthFrame: 1,
+      });
+      await sleep(620);
+      await touch('touchStart', [[190, 520, 21]]);
+      await sleep(150);
+      for (const [x, y] of [[196, 494], [218, 506], [244, 496], [222, 510], [264, 526], [238, 548], [190, 530]]) {
+        await touch('touchMove', [[x, y, 21]]);
+        await sleep(130);
+      }
+      await sleep(330);
+      await touch('touchEnd', []);
+      await sleep(430);
+      await touch('touchStart', [[120, 486, 31], [320, 486, 32]]);
+      await sleep(140);
+      await touch('touchMove', [[173, 480, 31], [267, 492, 32]]);
+      await sleep(300);
+      await touch('touchMove', [[96, 468, 31], [348, 492, 32]]);
+      await sleep(460);
+      await touch('touchMove', [[158, 478, 31], [290, 488, 32]]);
+      await sleep(260);
+      await touch('touchEnd', []);
+      await sleep(480);
+      await touch('touchStart', [[resetX, resetY, 41]]);
+      await sleep(190);
+      await touch('touchEnd', []);
+      await sleep(820);
+      await send('Page.stopScreencast');
+      devtools.setScreencastHandler(null);
+      await sleep(160);
+      let playlist = 'ffconcat version 1.0\n';
+      for (let i = 0; i < frameTimes.length; i++) {
+        const next = i + 1 < frameTimes.length ? frameTimes[i + 1] : frameTimes[i] + 0.08;
+        playlist += `file 'frame-${String(i).padStart(6, '0')}.jpg'\nduration ${Math.max(0.008, next - frameTimes[i]).toFixed(5)}\n`;
+      }
+      if (frameTimes.length > 0) playlist += `file 'frame-${String(frameTimes.length - 1).padStart(6, '0')}.jpg'\n`;
+      writeFileSync(join(framesDir, 'frames.ffconcat'), playlist);
+      const ffmpeg = [process.env.FFMPEG_PATH, '/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg'].find((path) => path && existsSync(path));
+      if (!ffmpeg) throw new Error('MEASURE_RECORD=1 requires ffmpeg; set FFMPEG_PATH or install ffmpeg');
+      const encoded = spawnSync(ffmpeg, [
+        '-y', '-hide_banner', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', 'frames.ffconcat',
+        '-vf', 'fps=30,format=yuv420p', '-c:v', 'libvpx-vp9', '-crf', '35', '-b:v', '0', '-row-mt', '1',
+        '-deadline', 'good', '-cpu-used', '2', '-an', PLAYTHROUGH_VIDEO,
+      ], { cwd: framesDir, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+      if (encoded.status !== 0 || !existsSync(PLAYTHROUGH_VIDEO)) {
+        throw new Error(`ffmpeg playthrough encode failed (${encoded.status}): ${encoded.stderr?.slice(-1200)}`);
+      }
+      const durationSec = frameTimes.length > 1 ? frameTimes[frameTimes.length - 1] - frameTimes[0] : 0;
+      recording = { path: PLAYTHROUGH_VIDEO, frames: frameTimes.length, durationSec, bytes: statSync(PLAYTHROUGH_VIDEO).size };
+      rmSync(framesDir, { recursive: true, force: true });
+    }
+    const physicsStages = {
+      baseline: beforePhysics,
+      singlePress: singleHoldPhysics,
+      afterSingleRelease: reboundPhysics,
+      pinchInward: squeezePhysics,
+      pinchStretched: pinchPhysics,
+      afterPinchRelease,
+      beforeReset: beforeResetPhysics,
+      afterReset: resetPhysics,
+    };
     const fps = samples.map((sample) => sample.fps).sort((a, b) => a - b);
+    const median = (values) => {
+      const sorted = values.slice().sort((a, b) => a - b);
+      if (sorted.length === 0) return null;
+      const mid = sorted.length >> 1;
+      return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+    };
+    const highSamples = samples.filter((sample) => sample.tier === 'high');
+    const mediumSamples = samples.filter((sample) => sample.tier === 'medium');
+    const steadySamples = samples.filter((sample) => sample.fps > 0);
+    const transitionIndex = samples.findIndex((sample) => sample.tier === 'medium');
+    const preTransitionFps = transitionIndex > 0
+      ? median(samples.slice(0, transitionIndex).filter((sample) => sample.fps > 0).map((sample) => sample.fps))
+      : null;
+    const transitionSmooth = transitionIndex <= 0 || preTransitionFps === null
+      ? true
+      : samples[transitionIndex].fps >= preTransitionFps * 0.7;
+    const performanceFor = (group) => ({
+      sampleCount: group.length,
+      fpsMedian: median(group.filter((sample) => sample.fps > 0).map((sample) => sample.fps)),
+      frameMsAvgMedian: median(group.filter((sample) => sample.fps > 0).map((sample) => sample.frameMsAvg)),
+      drawCallsMax: group.length ? Math.max(...group.map((sample) => sample.drawCalls)) : null,
+      trianglesMax: group.length ? Math.max(...group.map((sample) => sample.triangles)) : null,
+      physicsStepMsAvgMax: group.length ? Math.max(...group.map((sample) => sample.physicsStepMsAvg)) : null,
+    });
+    const dprWithinCap = before.metrics.pixelRatio > 0 && before.metrics.pixelRatio <= 1.5 + 1e-6
+      && before.gl.drawingBufferSize[0] <= Math.ceil(before.canvas.cssWidth * 1.5) + 1
+      && before.gl.drawingBufferSize[1] <= Math.ceil(before.canvas.cssHeight * 1.5) + 1;
+    const highTierBudget = highSamples.length > 0 && highSamples.every((sample) => sample.grid === '48x48' && sample.capacity === 180 && sample.particles <= 180 && sample.drawCalls <= 16);
+    const mediumTierBudget = before.metrics.qualityTier === 'medium' && before.metrics.gridColumns === 36 && before.metrics.gridRows === 36
+      && before.metrics.particleCapacity === 90 && before.metrics.particleCount <= 90
+      && mediumSamples.every((sample) => sample.grid === '36x36' && sample.capacity === 90 && sample.particles <= 90 && sample.drawCalls <= 16);
+    const volumeStages = [singleHoldPhysics, reboundPhysics, squeezePhysics, pinchPhysics, afterPinchRelease, beforeResetPhysics];
+    const resetPreservedTier = resetSnapshot.metrics.qualityTier === beforeReset.metrics.qualityTier
+      && resetSnapshot.metrics.pixelRatio === beforeReset.metrics.pixelRatio
+      && resetSnapshot.metrics.qualityTier === 'medium';
+    const shotFps = (name) => Number.parseFloat(screenshotTelemetry[name]?.hud.fps ?? 'NaN');
+    const previewWarmedUp = screenshotTelemetry.preview.metrics.frameCount >= 20
+      && screenshotTelemetry.preview.metrics.fps >= 20
+      && shotFps('preview') >= 20
+      && screenshotTelemetry.preview.metrics.shardsDetached === 0
+      && screenshotTelemetry.preview.hud.shell === '0 / 64';
+    const gestureScreenshotsReal = screenshotTelemetry.press.metrics.activePointers === 1
+      && screenshotTelemetry.press.metrics.shardsDetached > 0
+      && shotFps('press') >= 20
+      && screenshotTelemetry.pinch.metrics.activePointers === 2
+      && screenshotTelemetry.pinch.metrics.shardsDetached > screenshotTelemetry.press.metrics.shardsDetached
+      && shotFps('pinch') >= 20
+      && afterReset.metrics.resetCount === 1 && afterReset.metrics.shardsDetached === 0
+      && shotFps('reset') >= 20;
     const checks = {
       webgl2: before.webgl2 && before.diagnostics.renderer === 'WebGL2',
-      glNoError: before.gl.error === 0 && afterPinchMove.gl.error === 0,
+      glNoError: [before, afterPinchMove, whileResetHeld, resetSnapshot, afterReset].every((state) => state.gl.error === 0),
       targetWeb: before.metrics.target === 'web',
       bootErrorHidden: before.bootErrorHidden === true,
       noRuntimeErrors: runtimeErrors.length === 0,
@@ -248,27 +543,70 @@ async function main() {
       singleMove: gestures.singleMove.lastGesture === '单指移动' && gestures.singleMove.activePointers === 1 && gestures.singleMove.value > 0,
       singleEnd: gestures.singleEnd.lastGesture === '单指抬起' && gestures.singleEnd.activePointers === 0,
       pinchStart: gestures.pinchStart.lastGesture === '双指捏合开始' && gestures.pinchStart.activePointers === 2,
+      pinchInward: gestures.pinchInward.lastGesture === '双指捏合移动' && gestures.pinchInward.activePointers === 2 && gestures.pinchInward.value < 1,
       pinchMove: gestures.pinchMove.lastGesture === '双指捏合移动' && gestures.pinchMove.activePointers === 2 && gestures.pinchMove.value > 1,
       pinchRelease: gestures.afterRelease.activePointers === 0 && gestures.afterRelease.lastGesture === '单指抬起',
-      drawCallsWithinBudget: samples.every((sample) => sample.drawCalls > 0 && sample.drawCalls <= 18),
+      drawCallsWithinM1Budget: samples.every((sample) => sample.drawCalls > 0 && sample.drawCalls <= 16) && afterReset.metrics.drawCalls <= 16,
+      dprCappedAt1_5: dprWithinCap,
+      highTier48x48_180: highTierBudget,
+      mediumTier36x36_90: mediumTierBudget,
+      autoDowngradeOnSlowSoftware: softwareRenderer ? autoDowngradeObserved : true,
+      smoothTierTransition: transitionSmooth && (!softwareRenderer || !autoDowngradeObserved || (before.metrics.pixelRatio <= 1.5 && before.metrics.qualityTier === 'medium')),
+      volumeConservedBelow3Percent: volumeStages.every((stage) => Math.abs(stage.volumeError) < 0.03),
+      shellFracturesUnderLoad: singleHoldPhysics.detached > 0 && pinchPhysics.detached >= singleHoldPhysics.detached,
+      lavaFlowsFromPressure: singleHoldPhysics.maxMix > 0.0001 && singleHoldPhysics.maxOffset > 0.001 && singleHoldPhysics.maxParticleDrift > 0.0001,
+      contactDeformsGel: singleHoldPhysics.maxHeightDeviation > 0.05 && squeezePhysics.maxHeightDeviation > 0.02 && pinchPhysics.maxOffset > 0.001,
+      shardsAndParticlesInsideSdf: volumeStages.every((stage) => stage.maxPenetration <= 0.001) && resetPhysics.maxPenetration <= 0.001,
+      resetHitTest: resetHit === true,
+      resetPointerCaptured: whileResetHeld.metrics.activePointers === 1
+        && whileResetHeld.metrics.resetCount === beforeReset.metrics.resetCount
+        && whileResetHeld.metrics.lastGesture !== '单指按下',
+      resetTriggeredOnRelease: resetSnapshot.metrics.resetCount === beforeReset.metrics.resetCount + 1
+        && resetSnapshot.metrics.lastResetAtStep >= beforeResetPhysics.step
+        && resetSnapshot.metrics.physicsSteps < resetSnapshot.metrics.lastResetAtStep
+        && resetSnapshot.metrics.activePointers === 0
+        && resetSnapshot.metrics.lastGesture === '等待触控',
+      resetRestoresFourLayers: resetPhysics.detached === 0 && resetPhysics.eventCount === 0
+        && resetPhysics.attached === resetPhysics.shardCount && resetPhysics.shardCount === 64
+        && resetPhysics.particleCount === 90
+        && resetPhysics.maxHeightDeviation < 0.0001 && resetPhysics.maxOffset < 0.0001
+        && resetPhysics.maxMix < 0.000001 && resetPhysics.maxParticleDrift < 0.001
+        && resetPhysics.maxSpeed < 0.02
+        && Math.abs(resetPhysics.volumeError) < 0.00001,
+      resetPreservesTierAndDpr: resetPreservedTier,
+      cleanPreviewHidesDebugHud: cleanPreviewReady,
+      recordingCapturedWhenRequested: process.env.MEASURE_RECORD !== '1' || (recording !== null && recording.frames > 20 && recording.bytes > 10000),
+      previewScreenshotSkipsColdStart: previewWarmedUp,
+      pressureScreenshotsUseLiveGestures: gestureScreenshotsReal,
     };
     report = {
       ok: Object.values(checks).every(Boolean),
       measuredAt: new Date().toISOString(),
-      environment: { platform: process.platform, arch: process.arch, node: process.version, chromePath, userAgent: before.userAgent },
+      environment: { platform: process.platform, arch: process.arch, node: process.version, chromePath, userAgent: before.userAgent, renderer: before.gl.renderer },
       viewport: VIEWPORT,
+      softwareRenderer, autoDowngradeObserved, forcedFallback,
       checks,
       samples,
       summary: {
-        fpsMedian: (fps[2] + fps[3]) / 2, fpsMin: fps[0], fpsMax: fps[fps.length - 1],
-        frameMsAvgMedian: samples.map((sample) => sample.frameMsAvg).sort((a, b) => a - b)[3],
+        fpsMedian: median(steadySamples.map((sample) => sample.fps)), fpsMin: fps[0], fpsMax: fps[fps.length - 1],
+        frameMsAvgMedian: median(steadySamples.map((sample) => sample.frameMsAvg)),
         drawCalls: Math.max(...samples.map((sample) => sample.drawCalls)),
         triangles: Math.max(...samples.map((sample) => sample.triangles)),
         rAFframesObserved: samples[samples.length - 1].frameCount - samples[0].frameCount,
+        performanceByTier: { high: performanceFor(highSamples), medium: performanceFor(mediumSamples) },
+        preTransitionFpsMedian: preTransitionFps,
+        transitionSample: transitionIndex > 0 ? samples[transitionIndex] : null,
       },
       gl: before.gl, canvas: before.canvas, diagnostics: before.diagnostics,
-      gestures, runtimeErrors, screenshot: SCREENSHOT,
+      gestures, physicsStages, runtimeErrors,
+      resetProbe: { x: resetX, y: resetY, width: buttonWidth, height: buttonHeight, hit: resetHit,
+        whileHeld: whileResetHeld.metrics, afterRelease: resetSnapshot.metrics },
+      screenshots: { high: SCREENSHOT, press: PRESS_SCREENSHOT, pinch: PINCH_SCREENSHOT, reset: RESET_SCREENSHOT, clean: CLEAN_SCREENSHOT },
+      screenshot: SCREENSHOT, pressScreenshot: PRESS_SCREENSHOT, pinchScreenshot: PINCH_SCREENSHOT, resetScreenshot: RESET_SCREENSHOT, cleanScreenshot: CLEAN_SCREENSHOT,
+      recording,
+      screenshotTelemetry,
       domOverlay: afterPinchMove.domOverlay,
+      resetDomOverlay: afterReset.domOverlay,
     };
     writeFileSync(REPORT, JSON.stringify(report, null, 2));
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
