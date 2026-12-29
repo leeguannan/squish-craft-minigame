@@ -23,6 +23,10 @@ export interface SquishPhysicsOptions {
   readonly seed?: number;
   readonly cornerRadius?: number;
   readonly contactRadius?: number;
+  /** 'egg' models an oval body suspended in air inside a square pouch. */
+  readonly bodyShape?: 'gel' | 'egg';
+  readonly eggHalfWidth?: number;
+  readonly eggHalfHeight?: number;
 }
 
 export interface ShardDetachedEvent {
@@ -94,6 +98,9 @@ export class SquishPhysics {
   readonly particleRadius: number;
   readonly particleDrag: number;
   readonly maxOffset: number;
+  readonly bodyShape: 'gel' | 'egg';
+  readonly eggHalfW: number;
+  readonly eggHalfH: number;
 
   /** Layer 1: signed offset from rest thickness (rest = 1), vertical speed and pressure. */
   readonly heightField: Float32Array;
@@ -122,6 +129,8 @@ export class SquishPhysics {
   readonly shardAngularVelocity: Float32Array;
   readonly shardScale: Float32Array;
   readonly shardStress: Float32Array;
+  /** Accumulated viscoelastic shell load, normalised to the fracture threshold. */
+  readonly shardDamage: Float32Array;
 
   /** Layer 4 particle state. */
   readonly particleX: Float32Array;
@@ -186,13 +195,16 @@ export class SquishPhysics {
     this.height = Math.max(0.2, options.height);
     this.halfW = this.width * 0.5;
     this.halfH = this.height * 0.5;
+    this.bodyShape = options.bodyShape ?? 'gel';
+    this.eggHalfW = Math.max(0.05, options.eggHalfWidth ?? this.halfW * 0.84);
+    this.eggHalfH = Math.max(0.05, options.eggHalfHeight ?? this.halfH * 0.7);
     this.cornerRadius = clamp(
       options.cornerRadius ?? Math.min(this.halfW, this.halfH) * 0.74,
       0.01,
       Math.min(this.halfW, this.halfH),
     );
     this.contactRadius = Math.max(0.04, options.contactRadius ?? Math.min(this.width, this.height) * 0.175);
-    this.maxOffset = Math.min(this.width, this.height) * 0.048;
+    this.maxOffset = Math.min(this.width, this.height) * (this.bodyShape === 'egg' ? 0.095 : 0.048);
     this.nx = Math.max(9, Math.round(options.columns));
     this.ny = Math.max(9, Math.round(options.rows));
     this.nodeCount = this.nx * this.ny;
@@ -247,7 +259,14 @@ export class SquishPhysics {
     const rng = createMulberry32(options.seed ?? 0x51a7c0de);
     const shardCount = options.hasCrust ? Math.max(0, Math.floor(options.crustShardCount)) : 0;
     this.shardCount = shardCount;
-    this.crust = buildCrustTopology(this.width, this.height, this.cornerRadius, shardCount, rng);
+    this.crust = buildCrustTopology(
+      this.width,
+      this.height,
+      this.cornerRadius,
+      shardCount,
+      rng,
+      this.bodyShape === 'egg' ? { halfW: this.eggHalfW, halfH: this.eggHalfH } : undefined,
+    );
     const SC = Math.max(1, shardCount);
     this.shardAttached = new Uint8Array(SC);
     this.shardX = new Float32Array(SC);
@@ -258,6 +277,7 @@ export class SquishPhysics {
     this.shardAngularVelocity = new Float32Array(SC);
     this.shardScale = new Float32Array(SC).fill(1);
     this.shardStress = new Float32Array(SC);
+    this.shardDamage = new Float32Array(SC);
     this.shardBiasX = new Float32Array(SC);
     this.shardBiasY = new Float32Array(SC);
     this.shardSpinBias = new Float32Array(SC);
@@ -288,6 +308,25 @@ export class SquishPhysics {
     for (let i = 0; i < PC; i++) {
       let x = 0;
       let y = 0;
+      if (this.bodyShape === 'egg') {
+        // Granular garnish rests in the free pouch space below the egg. The
+        // low, wide heap follows the rounded floor so its resting homes are
+        // already strictly inside the particle-centre SDF used by advection.
+        const span = Math.max(0.05, pw - inset - 0.025);
+        x = rng.range(-span, span);
+        const floorHalfW = this.halfW - this.particleRadius;
+        const floorHalfH = this.halfH - this.particleRadius;
+        const floorRadius = Math.max(0.005, Math.min(floorHalfW, floorHalfH, this.cornerRadius - this.particleRadius));
+        const cornerX = Math.abs(x) - (floorHalfW - floorRadius);
+        const curve = cornerX > 0 ? Math.sqrt(Math.max(0, floorRadius * floorRadius - cornerX * cornerX)) : floorRadius;
+        const floorY = -floorHalfH + floorRadius - curve + 0.010;
+        const heap = 0.022 + 0.19 * Math.pow(Math.max(0, 1 - Math.abs(x) / (span + 0.001)), 1.4);
+        y = floorY + Math.abs(rng.range(-1, 1)) * heap;
+        this.particleHomeX[i] = x;
+        this.particleHomeY[i] = y;
+        this.particlePhase[i] = rng.range(0, TAU);
+        continue;
+      }
       for (let tries = 0; tries < 256; tries++) {
         x = rng.range(-pw, pw);
         y = rng.range(-ph, ph);
@@ -345,6 +384,7 @@ export class SquishPhysics {
       this.shardAngularVelocity[i] = 0;
       this.shardScale[i] = 1;
       this.shardStress[i] = 0;
+      this.shardDamage[i] = 0;
     }
     for (let i = 0; i < this.particleCount; i++) {
       this.particleX[i] = this.particleHomeX[i] ?? 0;
@@ -479,13 +519,16 @@ export class SquishPhysics {
   private applyTouch(dt: number): void {
     const nx = this.nx;
     const ny = this.ny;
+    const egg = this.bodyShape === 'egg';
+    const invEggW2 = 1 / (this.eggHalfW * this.eggHalfW);
+    const invEggH2 = 1 / (this.eggHalfH * this.eggHalfH);
     if (this.singleActive) {
       const px = this.singleX;
       const py = this.singleY;
       const pressure = this.singlePressure;
       const sigma = this.contactRadius * 0.58;
       const inv2s2 = 1 / (2 * sigma * sigma);
-      const amp = 0.68 * pressure;
+      const amp = (egg ? 0.84 : 0.68) * pressure;
       const gain = 1 - Math.exp(-dt * 13);
       const ringRadius = this.contactRadius * 1.62;
       const ringSigma = this.contactRadius * 0.66;
@@ -501,22 +544,26 @@ export class SquishPhysics {
           const dx = x - px;
           const r2 = dx * dx + dy * dy;
           const g = Math.exp(-r2 * inv2s2);
+          const gate = egg ? clamp01((1.1 - Math.sqrt(x * x * invEggW2 + y * y * invEggH2)) * 9) : 1;
+          const ge = g * gate;
           const ringDist = Math.sqrt(r2) - ringRadius;
           const ring = Math.exp(-ringDist * ringDist * inv2rs2);
           const i = iy * nx + ix;
-          if (g > 1e-5) {
+          if (ge > 1e-5) {
             const before = this.heightField[i]!;
-            const targetH = 1 - amp * g;
+            const targetH = 1 - amp * ge;
             const delta = (before - targetH) * gain;
             if (delta > 0 && targetH > MIN_HEIGHT) {
               this.heightField[i] = before - delta;
               removed += delta;
             }
-            this.mix[i] = clamp01(this.mix[i]! + g * pressure * this.colorMixRate * dt * 0.9);
+            this.mix[i] = clamp01(this.mix[i]! + ge * pressure * this.colorMixRate * dt * 0.9);
             const r = Math.sqrt(r2) || 1;
-            const targetVX = this.singleVX * g * 1.25 + (dx / r) * ring * 0.42;
-            const targetVY = this.singleVY * g * 1.25 + (dy / r) * ring * 0.42;
-            const blend = Math.min(1, g * contactFlowBlend + ring * contactFlowBlend * 0.35);
+            const directional = egg ? 1.9 : 1.25;
+            const spread = egg ? ge * pressure * 1.22 : 0;
+            const targetVX = this.singleVX * ge * directional + (dx / r) * (ring * 0.42 + spread);
+            const targetVY = this.singleVY * ge * directional + (dy / r) * (ring * 0.42 + spread);
+            const blend = Math.min(1, ge * contactFlowBlend + ring * contactFlowBlend * 0.35);
             this.flowX[i] = this.flowX[i]! + (targetVX - this.flowX[i]!) * blend;
             this.flowY[i] = this.flowY[i]! + (targetVY - this.flowY[i]!) * blend;
           }
@@ -566,18 +613,29 @@ export class SquishPhysics {
           const rx = x - cx;
           const r2 = rx * rx + ry * ry;
           const gc = Math.exp(-r2 * inv2c);
-          const gw = Math.exp(-r2 * inv2w);
+          const gate = egg ? clamp01((1.14 - Math.sqrt(rx * rx * invEggW2 + ry * ry * invEggH2)) * 11) : 1;
+          const gw = Math.exp(-r2 * inv2w) * gate;
           const i = iy * nx + ix;
           if (gc > 1e-5) {
-            const targetH = 1 - span * 0.62 * gc;
-            this.heightField[i] = this.heightField[i]! + (targetH - this.heightField[i]!) * heightFollow * gc;
-            this.mix[i] = clamp01(this.mix[i]! + gc * Math.abs(span) * this.colorMixRate * dt * 0.55);
+            const targetH = 1 - span * 0.62 * gc * gate;
+            this.heightField[i] = this.heightField[i]! + (targetH - this.heightField[i]!) * heightFollow * gc * gate;
+            this.mix[i] = clamp01(this.mix[i]! + gc * gate * Math.abs(span) * this.colorMixRate * dt * 0.55);
           }
           if (gw > 1e-4) {
             const along = rx * ax + ry * ay;
             const across = rx * px + ry * py;
-            const targetOX = centerShiftX * gw + ax * along * span * 0.64 * gw - px * across * span * 0.28 * gw;
-            const targetOY = centerShiftY * gw + ay * along * span * 0.64 * gw - py * across * span * 0.28 * gw;
+            const alongK = egg ? 1.0 : 0.64;
+            const acrossK = egg ? 0.64 : 0.28;
+            const targetOX = centerShiftX * gw + ax * along * span * alongK * gw - px * across * span * acrossK * gw;
+            const targetOY = centerShiftY * gw + ay * along * span * alongK * gw - py * across * span * acrossK * gw;
+            if (egg) {
+              // The oval gel body is a free surface: finger stretch directly
+              // draws its viscous volume along the pinch axis, while the
+              // perpendicular flank responds by narrowing or bulging.
+              const displacementBlend = Math.min(1, dt * (9 + this.stretchCohesion * 9) * gw);
+              this.offsetX[i] = this.offsetX[i]! + (targetOX - this.offsetX[i]!) * displacementBlend;
+              this.offsetY[i] = this.offsetY[i]! + (targetOY - this.offsetY[i]!) * displacementBlend;
+            }
             let targetVX = (targetOX - this.offsetX[i]!) * (5 + this.stretchCohesion * 7);
             let targetVY = (targetOY - this.offsetY[i]!) * (5 + this.stretchCohesion * 7);
             targetVX += ax * along * spanRate * 0.34 * gw - px * across * spanRate * 0.16 * gw;
@@ -873,9 +931,19 @@ export class SquishPhysics {
         const lap = this.sampleArray(this.laplacian, cx, cy) * this.spacingX * this.spacingY;
         const divergence = this.sampleArray(this.divergence, cx, cy);
         const vorticity = this.sampleArray(this.vorticity, cx, cy);
-        const stress = clamp01(
+        let stress = clamp01(
           p * 0.65 + Math.max(0, -lap) * 0.06 + Math.abs(divergence) * 0.18 + Math.abs(vorticity) * 0.018,
         );
+        if (this.bodyShape === 'egg') {
+          // A whole egg is a closed shell: squeezing its flank lifts the local
+          // surface and strains the shell even where there is no inward dent.
+          const thicknessChange = Math.abs(this.sampleArray(this.heightField, cx, cy) - 1);
+          stress = clamp01(stress + thicknessChange * 1.02 + Math.abs(divergence) * 0.43 + Math.abs(vorticity) * 0.03);
+          const prior = this.shardDamage[i] ?? 0;
+          const fatigue = Math.max(0, stress - this.crustFractureThreshold * 0.58) * dt * 4.0;
+          this.shardDamage[i] = Math.min(1.5, prior * Math.exp(-dt * 0.22) + fatigue);
+          stress = Math.min(1, Math.max(stress, this.shardDamage[i]!));
+        }
         this.shardStress[i] = stress;
         if (stress >= this.crustFractureThreshold) {
           this.shardAttached[i] = 0;
@@ -890,6 +958,20 @@ export class SquishPhysics {
           this.shardAngularVelocity[i] = vorticity * 0.7 + (this.shardSpinBias[i] ?? 0) * (0.5 + stress);
           this.shardScale[i] = 1;
           this.writeDetachedEvent(i, cx, cy, vx, vy, stress);
+          if (this.bodyShape === 'egg') {
+            // Load sheds into the neighbouring bonded cells. This is a fixed
+            // radius over flat home centroids, not a per-frame neighbour search.
+            const reach = 0.27;
+            for (let j = 0; j < this.shardCount; j++) {
+              if (j === i || this.shardAttached[j] !== 1) continue;
+              const ddx = (this.crust.homeX[j] ?? 0) - (this.crust.homeX[i] ?? 0);
+              const ddy = (this.crust.homeY[j] ?? 0) - (this.crust.homeY[i] ?? 0);
+              const dist = Math.sqrt(ddx * ddx + ddy * ddy);
+              if (dist < reach) {
+                this.shardDamage[j] = Math.min(1.5, (this.shardDamage[j] ?? 0) + (1 - dist / reach) * (0.045 + stress * 0.06));
+              }
+            }
+          }
           // A torn shell injects a small vortex / impulse into the filling below it.
           if (nx > 2 && ny > 2) {
             const ix = clamp(Math.round((cx + this.halfW) / this.spacingX), 1, nx - 2);
@@ -976,9 +1058,10 @@ export class SquishPhysics {
       const localMix = this.sampleArray(this.mix, x, y);
       vx += (flowAtX - vx) * follow;
       vy += (flowAtY - vy) * follow;
-      // A little buoyant shimmer keeps the particle bed alive after a flick has settled.
+      // Buoyant shimmer is driven by local flow only: an untouched bag is a
+      // true fixed point, so a reset restores every grain exactly.
       const phase = this.timeSec * 1.17 + i * 2.399963;
-      const stir = 0.008 + Math.abs(curl) * 0.018;
+      const stir = (Math.abs(flowAtX) + Math.abs(flowAtY) + Math.abs(curl) * 0.35) * 0.075;
       vx += Math.sin(phase * 1.31) * stir * dt * 3;
       vy += Math.cos(phase * 0.87) * stir * dt * 3;
       omega += (curl * 0.64 - omega) * Math.min(1, dt * 2.8);

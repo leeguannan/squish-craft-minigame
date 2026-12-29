@@ -6,7 +6,10 @@ import { activeParticleCount, QUALITY_PROFILES, type QualityProfile, type Qualit
 export const PHYSICS_GRID_COLUMNS = 48;
 export const PHYSICS_GRID_ROWS = 48;
 export const POUCH_WIDTH = 1.9;
-export const POUCH_HEIGHT = 1.52;
+export const POUCH_HEIGHT = 1.95;
+/** Upright duck-egg oval: about 60% of the clear inner pouch area, with air all round. */
+export const EGG_HALF_WIDTH = 0.82;
+export const EGG_HALF_HEIGHT = 0.94;
 /** 4.5 logical pixels at the reference 360-wide bag maps to 0.0225 local units. */
 const LOCAL_UNITS_PER_PARTICLE_PIXEL = 1 / 200;
 
@@ -45,6 +48,10 @@ export class PhysicsController {
       height: POUCH_HEIGHT,
       columns: this.quality.columns,
       rows: this.quality.rows,
+      bodyShape: 'egg',
+      eggHalfWidth: EGG_HALF_WIDTH,
+      eggHalfHeight: EGG_HALF_HEIGHT,
+      contactRadius: Math.min(POUCH_WIDTH, POUCH_HEIGHT) * 0.265,
       hasCrust: feel.hasCrust && feel.crustShardCount > 0,
       crustShardCount: feel.crustShardCount,
       crustFractureThreshold: feel.crustFractureThreshold,

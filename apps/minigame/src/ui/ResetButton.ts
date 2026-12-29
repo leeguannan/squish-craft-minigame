@@ -58,36 +58,36 @@ function drawResetArtwork(bridge: IPlatformBridge): { canvas: ButtonCanvas; text
   if (!ctx) throw new Error('2D canvas context is required to rasterise the reset button');
 
   ctx.clearRect(0, 0, ART_WIDTH, ART_HEIGHT);
-  // Soft pill with a warm inner gradient and a restrained shadow.
+  // Quiet smoked-glass pill: present, but never competing with the egg.
   ctx.save();
-  ctx.shadowColor = 'rgba(23, 10, 4, 0.36)';
-  ctx.shadowBlur = 16;
-  ctx.shadowOffsetY = 7;
+  ctx.shadowColor = 'rgba(23, 10, 4, 0.30)';
+  ctx.shadowBlur = 14;
+  ctx.shadowOffsetY = 6;
   const fill = ctx.createLinearGradient(0, 14, 0, ART_HEIGHT - 14);
-  fill.addColorStop(0, '#fff8e8');
-  fill.addColorStop(0.56, '#ffe4af');
-  fill.addColorStop(1, '#f2b96f');
-  pillPath(ctx, 14, 12, ART_WIDTH - 28, ART_HEIGHT - 28, 68);
+  fill.addColorStop(0, 'rgba(73, 48, 32, 0.72)');
+  fill.addColorStop(0.54, 'rgba(47, 30, 20, 0.66)');
+  fill.addColorStop(1, 'rgba(30, 18, 12, 0.72)');
+  pillPath(ctx, 28, 22, ART_WIDTH - 56, ART_HEIGHT - 44, 58);
   ctx.fillStyle = fill;
   ctx.fill();
   ctx.restore();
 
-  pillPath(ctx, 15, 13, ART_WIDTH - 30, ART_HEIGHT - 30, 67);
-  ctx.strokeStyle = 'rgba(255, 250, 234, 0.88)';
-  ctx.lineWidth = 3;
-  ctx.stroke();
-  pillPath(ctx, 23, 21, ART_WIDTH - 46, ART_HEIGHT - 46, 59);
-  ctx.strokeStyle = 'rgba(115, 60, 24, 0.20)';
-  ctx.lineWidth = 2;
+  pillPath(ctx, 29, 23, ART_WIDTH - 58, ART_HEIGHT - 46, 57);
+  const rim = ctx.createLinearGradient(0, 22, 0, ART_HEIGHT - 22);
+  rim.addColorStop(0, 'rgba(255, 244, 217, 0.64)');
+  rim.addColorStop(0.52, 'rgba(255, 226, 173, 0.27)');
+  rim.addColorStop(1, 'rgba(255, 218, 167, 0.14)');
+  ctx.strokeStyle = rim;
+  ctx.lineWidth = 2.6;
   ctx.stroke();
 
   // Re-soften glyph: a small circular arrow that echoes the one-tap reset.
-  const cx = 78;
+  const cx = 113;
   const cy = 80;
-  const radius = 25;
-  ctx.strokeStyle = '#4a2411';
-  ctx.fillStyle = '#4a2411';
-  ctx.lineWidth = 8;
+  const radius = 22;
+  ctx.strokeStyle = 'rgba(255, 239, 205, 0.94)';
+  ctx.fillStyle = 'rgba(255, 239, 205, 0.94)';
+  ctx.lineWidth = 6;
   ctx.lineCap = 'round';
   ctx.beginPath();
   ctx.arc(cx, cy, radius, -Math.PI * 0.58, Math.PI * 1.06);
@@ -100,20 +100,20 @@ function drawResetArtwork(bridge: IPlatformBridge): { canvas: ButtonCanvas; text
   const nx = -ty;
   const ny = tx;
   ctx.beginPath();
-  ctx.moveTo(ex + tx * 16, ey + ty * 16);
-  ctx.lineTo(ex - tx * 5 + nx * 13, ey - ty * 5 + ny * 13);
-  ctx.lineTo(ex - tx * 5 - nx * 13, ey - ty * 5 - ny * 13);
+  ctx.moveTo(ex + tx * 13, ey + ty * 13);
+  ctx.lineTo(ex - tx * 4 + nx * 11, ey - ty * 4 + ny * 11);
+  ctx.lineTo(ex - tx * 4 - nx * 11, ey - ty * 4 - ny * 11);
   ctx.closePath();
   ctx.fill();
 
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
-  ctx.fillStyle = '#3b2113';
-  ctx.font = `900 59px ${DISPLAY_FONT}`;
-  ctx.fillText('重捏', 131, 71);
-  ctx.globalAlpha = 0.74;
-  ctx.font = `800 18px ${LATIN_FONT}`;
-  ctx.fillText('R E S E T   A L L', 135, 118);
+  ctx.fillStyle = 'rgba(255, 246, 224, 0.97)';
+  ctx.font = `800 52px ${DISPLAY_FONT}`;
+  ctx.fillText('重捏', 158, 68);
+  ctx.fillStyle = 'rgba(255, 227, 180, 0.66)';
+  ctx.font = `700 15px ${LATIN_FONT}`;
+  ctx.fillText('R E S O F T E N', 161, 110);
   ctx.globalAlpha = 1;
 
   const texture = new THREE.CanvasTexture(canvas as unknown as HTMLCanvasElement);
@@ -170,11 +170,10 @@ export class ResetButton {
   resize(cssWidth: number, cssHeight: number, safeBottom = 0): void {
     const width = Math.max(1, cssWidth);
     const height = Math.max(1, cssHeight);
-    const buttonWidth = Math.min(124, Math.max(104, width * 0.26));
+    const buttonWidth = Math.min(132, Math.max(110, width * 0.28));
     const buttonHeight = buttonWidth * (ART_HEIGHT / ART_WIDTH);
-    const marginRight = width <= 640 ? 14 : 22;
-    const marginBottom = Math.max(width <= 640 ? 16 : 22, safeBottom + 8);
-    const cx = width - marginRight - buttonWidth * 0.5;
+    const marginBottom = Math.max(width <= 640 ? 18 : 26, safeBottom + 12);
+    const cx = width * 0.5;
     const cy = height - marginBottom - buttonHeight * 0.5;
     const ndcX = (cx / width) * 2 - 1;
     const ndcY = 1 - (cy / height) * 2;

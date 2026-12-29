@@ -6,8 +6,8 @@
  */
 import http from 'node:http';
 import net from 'node:net';
-import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 
@@ -18,6 +18,8 @@ const SCREENSHOT = join(REPORT_DIR, 'web-preview.png');
 const PRESS_SCREENSHOT = join(REPORT_DIR, 'web-press.png');
 const PINCH_SCREENSHOT = join(REPORT_DIR, 'web-pinch.png');
 const RESET_SCREENSHOT = join(REPORT_DIR, 'web-reset.png');
+const CLEAN_SCREENSHOT = join(REPORT_DIR, 'web-clean.png');
+const PLAYTHROUGH_VIDEO = join(REPORT_DIR, 'm1-playthrough.webm');
 const REPORT = join(REPORT_DIR, 'web-measure.json');
 const VIEWPORT = { width: 430, height: 932, deviceScaleFactor: Number(process.env.MEASURE_DSF ?? 2), mobile: true };
 const MIME = {
@@ -93,6 +95,7 @@ async function connectDevTools(port, chrome, stderr) {
   let nextId = 0;
   const pending = new Map();
   const runtimeErrors = [];
+  let screencastHandler = null;
   socket.addEventListener('message', (message) => {
     let packet;
     try { packet = JSON.parse(String(message.data)); } catch (error) {
@@ -112,6 +115,8 @@ async function connectDevTools(port, chrome, stderr) {
       runtimeErrors.push(details.exception?.description ?? details.text ?? 'unknown exception');
     } else if (packet.method === 'Log.entryAdded' && packet.params.entry.level === 'error') {
       runtimeErrors.push(`${packet.params.entry.text} (${packet.params.entry.url ?? 'page'})`);
+    } else if (packet.method === 'Page.screencastFrame' && screencastHandler) {
+      screencastHandler(packet.params);
     }
   });
   const send = (method, params = {}) => new Promise((resolveCall, rejectCall) => {
@@ -128,7 +133,7 @@ async function connectDevTools(port, chrome, stderr) {
       rejectCall(error);
     }
   });
-  return { socket, send, runtimeErrors };
+  return { socket, send, runtimeErrors, setScreencastHandler(handler) { screencastHandler = handler; } };
 }
 
 async function main() {
@@ -334,10 +339,10 @@ async function main() {
     // Hit the real in-canvas pill with a synthetic touch at its measured screen-space centre.
     const safeBottom = await evaluate('window.__squishGame.bridge.getViewport().safeAreaBottom');
     const compact = VIEWPORT.width <= 640;
-    const buttonWidth = Math.min(124, Math.max(104, VIEWPORT.width * 0.26));
+    const buttonWidth = Math.min(132, Math.max(110, VIEWPORT.width * 0.28));
     const buttonHeight = buttonWidth * 160 / 384;
-    const resetX = VIEWPORT.width - (compact ? 14 : 22) - buttonWidth / 2;
-    const resetY = VIEWPORT.height - Math.max(compact ? 16 : 22, Number(safeBottom) + 8) - buttonHeight / 2;
+    const resetX = VIEWPORT.width * 0.5;
+    const resetY = VIEWPORT.height - Math.max(compact ? 18 : 26, Number(safeBottom) + 12) - buttonHeight / 2;
     const resetHit = await evaluate(`window.__squishGame.bagRenderer.hitTestResetButton(${resetX / VIEWPORT.width}, ${resetY / VIEWPORT.height})`);
     const resetTouchId = 77;
     await touch('touchStart', [[resetX, resetY, resetTouchId]]);
@@ -351,6 +356,94 @@ async function main() {
     const resetShot = await send('Page.captureScreenshot', { format: 'png', fromSurface: true });
     writeFileSync(RESET_SCREENSHOT, Buffer.from(resetShot.data, 'base64'));
     const afterReset = await snapshot();
+    // The production-like clean preview is a separate URL mode, not a CSS
+    // overlay applied to the evidence image. Confirm the debug DOM is absent.
+    await send('Page.navigate', { url: `http://127.0.0.1:${address.port}/?clean=1` });
+    await sleep(420);
+    let cleanReady = false;
+    for (let attempt = 0; attempt < 100; attempt++) {
+      try {
+        cleanReady = await evaluate('Boolean(window.__squishGame && window.__squishGame.isRunning && window.__squishOverlay === null)');
+        if (cleanReady) break;
+      } catch { /* old execution context is being replaced */ }
+      await sleep(100);
+    }
+    const cleanState = cleanReady ? JSON.parse(await evaluate(`JSON.stringify({
+      overlayExposed: window.__squishOverlay,
+      hudNodes: document.querySelectorAll('.hud').length,
+      metrics: window.__squishGame.metrics,
+    })`)) : null;
+    if (cleanState) {
+      await sleep(160);
+      const cleanShot = await send('Page.captureScreenshot', { format: 'png', fromSurface: true });
+      writeFileSync(CLEAN_SCREENSHOT, Buffer.from(cleanShot.data, 'base64'));
+    }
+    const cleanPreviewReady = cleanState?.overlayExposed === null && cleanState?.hudNodes === 0;
+    let recording = null;
+    if (process.env.MEASURE_RECORD === '1') {
+      // A second, clean pass captures the actual WebGL2 canvas and real touch
+      // choreography as DevTools screencast frames, then muxes them at their
+      // original cadence. Performance sampling above is never polluted by video.
+      const framesDir = mkdtempSync(join(tmpdir(), 'squish-record-'));
+      const frameTimes = [];
+      let frameIndex = 0;
+      devtools.setScreencastHandler((frame) => {
+        const file = `frame-${String(frameIndex++).padStart(6, '0')}.jpg`;
+        writeFileSync(join(framesDir, file), Buffer.from(frame.data, 'base64'));
+        frameTimes.push(typeof frame.timestamp === 'number' ? frame.timestamp : frame.metadata.timestamp);
+        void send('Page.screencastFrameAck', { sessionId: frame.sessionId }).catch(() => {});
+      });
+      await send('Page.startScreencast', {
+        format: 'jpeg', quality: 84, maxWidth: VIEWPORT.width, maxHeight: VIEWPORT.height, everyNthFrame: 1,
+      });
+      await sleep(620);
+      await touch('touchStart', [[190, 520, 21]]);
+      await sleep(150);
+      for (const [x, y] of [[196, 494], [218, 506], [244, 496], [222, 510], [264, 526], [238, 548], [190, 530]]) {
+        await touch('touchMove', [[x, y, 21]]);
+        await sleep(130);
+      }
+      await sleep(330);
+      await touch('touchEnd', []);
+      await sleep(430);
+      await touch('touchStart', [[120, 486, 31], [320, 486, 32]]);
+      await sleep(140);
+      await touch('touchMove', [[173, 480, 31], [267, 492, 32]]);
+      await sleep(300);
+      await touch('touchMove', [[96, 468, 31], [348, 492, 32]]);
+      await sleep(460);
+      await touch('touchMove', [[158, 478, 31], [290, 488, 32]]);
+      await sleep(260);
+      await touch('touchEnd', []);
+      await sleep(480);
+      await touch('touchStart', [[resetX, resetY, 41]]);
+      await sleep(190);
+      await touch('touchEnd', []);
+      await sleep(820);
+      await send('Page.stopScreencast');
+      devtools.setScreencastHandler(null);
+      await sleep(160);
+      let playlist = 'ffconcat version 1.0\n';
+      for (let i = 0; i < frameTimes.length; i++) {
+        const next = i + 1 < frameTimes.length ? frameTimes[i + 1] : frameTimes[i] + 0.08;
+        playlist += `file 'frame-${String(i).padStart(6, '0')}.jpg'\nduration ${Math.max(0.008, next - frameTimes[i]).toFixed(5)}\n`;
+      }
+      if (frameTimes.length > 0) playlist += `file 'frame-${String(frameTimes.length - 1).padStart(6, '0')}.jpg'\n`;
+      writeFileSync(join(framesDir, 'frames.ffconcat'), playlist);
+      const ffmpeg = [process.env.FFMPEG_PATH, '/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg'].find((path) => path && existsSync(path));
+      if (!ffmpeg) throw new Error('MEASURE_RECORD=1 requires ffmpeg; set FFMPEG_PATH or install ffmpeg');
+      const encoded = spawnSync(ffmpeg, [
+        '-y', '-hide_banner', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', 'frames.ffconcat',
+        '-vf', 'fps=30,format=yuv420p', '-c:v', 'libvpx-vp9', '-crf', '35', '-b:v', '0', '-row-mt', '1',
+        '-deadline', 'good', '-cpu-used', '2', '-an', PLAYTHROUGH_VIDEO,
+      ], { cwd: framesDir, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+      if (encoded.status !== 0 || !existsSync(PLAYTHROUGH_VIDEO)) {
+        throw new Error(`ffmpeg playthrough encode failed (${encoded.status}): ${encoded.stderr?.slice(-1200)}`);
+      }
+      const durationSec = frameTimes.length > 1 ? frameTimes[frameTimes.length - 1] - frameTimes[0] : 0;
+      recording = { path: PLAYTHROUGH_VIDEO, frames: frameTimes.length, durationSec, bytes: statSync(PLAYTHROUGH_VIDEO).size };
+      rmSync(framesDir, { recursive: true, force: true });
+    }
     const physicsStages = {
       baseline: beforePhysics,
       singlePress: singleHoldPhysics,
@@ -438,6 +531,8 @@ async function main() {
         && resetPhysics.maxSpeed < 0.02
         && Math.abs(resetPhysics.volumeError) < 0.00001,
       resetPreservesTierAndDpr: resetPreservedTier,
+      cleanPreviewHidesDebugHud: cleanPreviewReady,
+      recordingCapturedWhenRequested: process.env.MEASURE_RECORD !== '1' || (recording !== null && recording.frames > 20 && recording.bytes > 10000),
     };
     report = {
       ok: Object.values(checks).every(Boolean),
@@ -461,8 +556,9 @@ async function main() {
       gestures, physicsStages, runtimeErrors,
       resetProbe: { x: resetX, y: resetY, width: buttonWidth, height: buttonHeight, hit: resetHit,
         whileHeld: whileResetHeld.metrics, afterRelease: resetSnapshot.metrics },
-      screenshots: { high: SCREENSHOT, press: PRESS_SCREENSHOT, pinch: PINCH_SCREENSHOT, reset: RESET_SCREENSHOT },
-      screenshot: SCREENSHOT, pressScreenshot: PRESS_SCREENSHOT, pinchScreenshot: PINCH_SCREENSHOT, resetScreenshot: RESET_SCREENSHOT,
+      screenshots: { high: SCREENSHOT, press: PRESS_SCREENSHOT, pinch: PINCH_SCREENSHOT, reset: RESET_SCREENSHOT, clean: CLEAN_SCREENSHOT },
+      screenshot: SCREENSHOT, pressScreenshot: PRESS_SCREENSHOT, pinchScreenshot: PINCH_SCREENSHOT, resetScreenshot: RESET_SCREENSHOT, cleanScreenshot: CLEAN_SCREENSHOT,
+      recording,
       domOverlay: afterPinchMove.domOverlay,
       resetDomOverlay: afterReset.domOverlay,
     };

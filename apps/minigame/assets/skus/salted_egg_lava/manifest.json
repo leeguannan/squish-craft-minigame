@@ -43,18 +43,18 @@
   },
   "bundleBudgetKb": 260,
   "visual": {
-    "bodyColor": "#f6d36b",
-    "coreColor": "#ff7a1a",
-    "crustColor": "#4f9a91",
-    "crustShadeColor": "#286864",
+    "bodyColor": "#ffe4a0",
+    "coreColor": "#ff5a10",
+    "crustColor": "#529d95",
+    "crustShadeColor": "#286b66",
     "crumbColors": [
-      "#ff6f91",
-      "#ffd05b",
-      "#fff0b8"
+      "#fff9e8",
+      "#ffe7a6",
+      "#ffd36a"
     ],
-    "plasticTint": "#f4fff7",
-    "inkColor": "#123f3d",
-    "stampColor": "#b52721",
+    "plasticTint": "#f2fff8",
+    "inkColor": "#0f2f2c",
+    "stampColor": "#b4231d",
     "particleAspect": 1.65,
     "gloss": 0.72,
     "printTitle": "咸鸭蛋",

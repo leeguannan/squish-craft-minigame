@@ -6,6 +6,12 @@ interface Point {
   y: number;
 }
 
+/** Optional elliptical silhouette used by a whole egg instead of a filled pouch. */
+export interface CrustEllipse {
+  readonly halfW: number;
+  readonly halfH: number;
+}
+
 /** Compact renderer-facing topology. All arrays are owned by the physics instance. */
 export interface CrustTopology {
   readonly count: number;
@@ -122,6 +128,7 @@ export function buildCrustTopology(
   cornerRadius: number,
   shardCount: number,
   rng: DeterministicRng,
+  ellipse?: CrustEllipse,
 ): CrustTopology {
   const count = Math.max(0, Math.floor(shardCount));
   if (count === 0) {
@@ -141,15 +148,32 @@ export function buildCrustTopology(
       maxRadius: emptyF,
     };
   }
-  const halfW = width * 0.5;
-  const halfH = height * 0.5;
-  const boundary = createRoundedBoxPolygon(halfW, halfH, cornerRadius, 6);
+  const halfW = ellipse ? ellipse.halfW : width * 0.5;
+  const halfH = ellipse ? ellipse.halfH : height * 0.5;
+  let boundary: Point[];
+  if (ellipse) {
+    boundary = [];
+    const segments = 72;
+    for (let i = 0; i < segments; i++) {
+      const a = (i / segments) * Math.PI * 2;
+      boundary.push({ x: Math.cos(a) * halfW, y: Math.sin(a) * halfH });
+    }
+  } else {
+    boundary = createRoundedBoxPolygon(halfW, halfH, cornerRadius, 6);
+  }
+  const inside = (x: number, y: number, margin: number): boolean => {
+    if (ellipse) {
+      const q = Math.sqrt((x * x) / (halfW * halfW) + (y * y) / (halfH * halfH));
+      return q < 1 - margin;
+    }
+    return sdRoundedBox(x, y, halfW, halfH, cornerRadius) < -margin;
+  };
   const margin = Math.min(halfW, halfH) * 0.035;
   const seeds: Point[] = [];
   while (seeds.length < count) {
     const x = rng.range(-halfW, halfW);
     const y = rng.range(-halfH, halfH);
-    if (sdRoundedBox(x, y, halfW, halfH, cornerRadius) < -margin) seeds.push({ x, y });
+    if (ellipse ? inside(x, y, 0.018) : inside(x, y, margin)) seeds.push({ x, y });
   }
   let cells: Point[][] = [];
   for (let relax = 0; relax < 3; relax++) {
@@ -164,7 +188,7 @@ export function buildCrustTopology(
       let cx = ac.x;
       let cy = ac.y;
       // A centroid can be epsilon outside on a wrapped corner; keep it in the safe core.
-      if (sdRoundedBox(cx, cy, halfW, halfH, cornerRadius) > -margin * 0.45) {
+      if (!(ellipse ? inside(cx, cy, 0.012) : inside(cx, cy, margin * 0.45))) {
         const norm = Math.hypot(seeds[i]?.x ?? 0, seeds[i]?.y ?? 0);
         if (norm > 1e-8) {
           const scale = Math.max(0.01, (norm - margin) / norm);

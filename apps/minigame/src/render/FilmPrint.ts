@@ -13,12 +13,45 @@ export interface FilmPrintArtwork {
   dispose(): void;
 }
 
-const PRINT_WIDTH = 1024;
-const PRINT_HEIGHT = 848;
-const BRAND_FONT = '"PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif';
-const LATIN_FONT = '"Avenir Next", "Helvetica Neue", "Futura", Arial, sans-serif';
+/** Matches the outer 2.116 × 2.256 pouch so type never stretches. */
+const ART_WIDTH = 1024;
+const ART_HEIGHT = 1092;
+const DISPLAY_FONT = '"PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif';
+const LATIN_FONT = '"Avenir Next", "Helvetica Neue", Arial, sans-serif';
 
-function roundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
+function trackedWidth(ctx: CanvasRenderingContext2D, text: string, tracking: number): number {
+  let width = 0;
+  for (const glyph of text) {
+    width += ctx.measureText(glyph).width + tracking;
+  }
+  return Math.max(0, width - tracking);
+}
+
+function drawTracked(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  centerX: number,
+  y: number,
+  tracking: number,
+): void {
+  const width = trackedWidth(ctx, text, tracking);
+  let x = centerX - width * 0.5;
+  ctx.textAlign = 'left';
+  for (const glyph of text) {
+    ctx.fillText(glyph, x, y);
+    x += ctx.measureText(glyph).width + tracking;
+  }
+}
+
+function rgbaFromHex(hex: string, alpha: number): string {
+  const value = Number.parseInt(hex.slice(1), 16);
+  const r = (value >> 16) & 255;
+  const g = (value >> 8) & 255;
+  const b = value & 255;
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function roundedPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
   const radius = Math.min(r, w * 0.5, h * 0.5);
   ctx.beginPath();
   ctx.moveTo(x + radius, y);
@@ -33,205 +66,81 @@ function roundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: num
   ctx.closePath();
 }
 
-function star(ctx: CanvasRenderingContext2D, x: number, y: number, outer: number, inner: number, points: number): void {
-  ctx.beginPath();
-  for (let i = 0; i < points * 2; i++) {
-    const angle = -Math.PI * 0.5 + (i * Math.PI) / points;
-    const radius = i % 2 === 0 ? outer : inner;
-    const px = x + Math.cos(angle) * radius;
-    const py = y + Math.sin(angle) * radius;
-    if (i === 0) ctx.moveTo(px, py);
-    else ctx.lineTo(px, py);
-  }
-  ctx.closePath();
-}
-
-function trackedWidth(ctx: CanvasRenderingContext2D, text: string, tracking: number): number {
-  let width = 0;
-  for (let i = 0; i < text.length; i++) width += ctx.measureText(text.charAt(i)).width;
-  return width + Math.max(0, text.length - 1) * tracking;
-}
-
-function drawTracked(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  centerX: number,
-  y: number,
-  tracking: number,
-): void {
-  const total = trackedWidth(ctx, text, tracking);
-  let x = centerX - total * 0.5;
-  for (let i = 0; i < text.length; i++) {
-    const char = text.charAt(i);
-    ctx.fillText(char, x, y);
-    x += ctx.measureText(char).width + tracking;
-  }
-}
-
 /**
- * Ink artwork is rasterised once from manifest copy onto a host-provided
- * auxiliary 2D canvas. The shared renderer never touches a DOM global, so the
- * same artwork path runs in the browser preview and the WeChat canvas shell.
+ * Sparse flexographic print on the clear front web: one large centred title,
+ * a small tracked Latin line, and one vermilion seal just to its right.
+ * Coordinates are resolved from the manifest; the artwork is generated once.
  */
 export function createFilmPrintArtwork(
   bridge: IPlatformBridge,
-  renderer: THREE.WebGLRenderer,
   visual: SkuVisual,
 ): FilmPrintArtwork {
   const surface = bridge.createCanvas({ fullscreen: false });
   const canvas = surface.native as PrintCanvas;
-  canvas.width = PRINT_WIDTH;
-  canvas.height = PRINT_HEIGHT;
+  canvas.width = ART_WIDTH;
+  canvas.height = ART_HEIGHT;
   const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('2D canvas context is required to rasterise the film print');
-  ctx.clearRect(0, 0, PRINT_WIDTH, PRINT_HEIGHT);
+  if (!ctx) throw new Error('2D canvas context is required to rasterise the pouch print');
+
+  ctx.clearRect(0, 0, ART_WIDTH, ART_HEIGHT);
   ctx.textBaseline = 'middle';
-  ctx.textAlign = 'left';
+  ctx.lineJoin = 'round';
 
-  const ink = visual.inkColor;
-  const stamp = visual.stampColor;
+  // Main title: three or four heavy display glyphs, 约 36–38% of bag width.
+  const title = visual.printTitle;
+  const titleSize = title.length <= 3 ? 122 : 98;
+  const titleTracking = title.length <= 3 ? 7 : 4;
+  ctx.font = `900 ${titleSize}px ${DISPLAY_FONT}`;
+  ctx.fillStyle = rgbaFromHex(visual.inkColor, 0.84);
+  drawTracked(ctx, title, ART_WIDTH * 0.5, 636, titleTracking);
 
-  // Small maker's mark in the upper-left shoulder.
-  ctx.fillStyle = ink;
-  ctx.globalAlpha = 0.96;
-  ctx.font = `700 26px ${BRAND_FONT}`;
-  ctx.fillText('捏捏工坊', 150, 184);
-  ctx.globalAlpha = 0.92;
-  ctx.font = `700 15px ${LATIN_FONT}`;
-  const makerMark = 'SQUISHCRAFT  /  HAND-SQUISHED';
-  const makerTracking = 1.7;
-  const makerCenter = 290;
-  const makerHalf = trackedWidth(ctx, makerMark, makerTracking) * 0.5;
-  drawTracked(ctx, makerMark, makerCenter, 216, makerTracking);
-  ctx.strokeStyle = ink;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(makerCenter + makerHalf + 22, 189);
-  ctx.lineTo(makerCenter + makerHalf + 116, 189);
-  ctx.stroke();
-  star(ctx, makerCenter + makerHalf + 132, 189, 8, 2.4, 4);
-  ctx.fillStyle = stamp;
-  ctx.fill();
+  // Small Latin subline, optically centred as a pair with the seal on its right.
+  const subtitle = visual.printSubtitle.toUpperCase();
+  const subtitleSize = subtitle.length > 12 ? 27 : 30;
+  const subtitleTracking = 8.5;
+  ctx.font = `800 ${subtitleSize}px ${LATIN_FONT}`;
+  const subtitleWidth = trackedWidth(ctx, subtitle, subtitleTracking);
+  const sealSize = 88;
+  const gap = 42;
+  const subtitleCentre = ART_WIDTH * 0.5 - (sealSize + gap) * 0.34;
+  ctx.fillStyle = rgbaFromHex(visual.inkColor, 0.82);
+  drawTracked(ctx, subtitle, subtitleCentre, 726, subtitleTracking);
 
-  // Display title. Size and tracking adapt to any future manifest copy length.
-  ctx.fillStyle = ink;
-  ctx.globalAlpha = 0.98;
-  ctx.font = `900 166px ${BRAND_FONT}`;
-  const naturalTitle = trackedWidth(ctx, visual.printTitle, 12);
-  let titleSize = 166;
-  if (naturalTitle > 600) titleSize = Math.max(82, Math.floor((166 * 600) / naturalTitle));
-  ctx.font = `900 ${titleSize}px ${BRAND_FONT}`;
-  const titleTracking = titleSize <= 120 ? 5 : 11;
-  drawTracked(ctx, visual.printTitle, 456, 342, titleTracking);
-
-  // Subtitle line with a restrained classic snack-bag rule.
-  ctx.strokeStyle = ink;
-  ctx.fillStyle = ink;
-  ctx.globalAlpha = 0.95;
-  ctx.lineWidth = 3;
-  const ruleY = 462;
-  ctx.beginPath();
-  ctx.moveTo(143, ruleY);
-  ctx.lineTo(272, ruleY);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(646, ruleY);
-  ctx.lineTo(775, ruleY);
-  ctx.stroke();
-  star(ctx, 129, ruleY, 9, 2.8, 4);
-  ctx.fill();
-  star(ctx, 789, ruleY, 9, 2.8, 4);
-  ctx.fill();
-  ctx.font = `700 37px ${LATIN_FONT}`;
-  drawTracked(ctx, visual.printSubtitle, 459, ruleY + 1, 7.5);
-
-  // Small secondary copy anchors the lower half without competing with the toy.
-  ctx.globalAlpha = 0.92;
-  ctx.font = `700 19px ${LATIN_FONT}`;
-  drawTracked(ctx, 'SOFT INSIDE  ·  SQUEEZE SLOWLY', 401, 553, 3.8);
-  ctx.globalAlpha = 0.86;
-  ctx.lineWidth = 2.5;
-  ctx.beginPath();
-  ctx.moveTo(165, 592);
-  ctx.lineTo(618, 592);
-  ctx.stroke();
-  ctx.font = `600 17px ${LATIN_FONT}`;
-  drawTracked(ctx, 'ASMR CONFECTIONERY    /    EST. 2026', 384, 620, 2.6);
-
-  // Batch marks: fine bars at the lower-left corner.
-  ctx.globalAlpha = 0.88;
-  ctx.fillStyle = ink;
-  const bars = [3, 1, 5, 2, 2, 4, 1, 2, 6, 2, 1, 3, 2, 4, 1];
-  let barX = 158;
-  for (let i = 0; i < bars.length; i++) {
-    const width = bars[i] ?? 2;
-    ctx.fillRect(barX, 666, width, 36);
-    barX += width + 4;
-  }
-  ctx.font = `700 16px ${LATIN_FONT}`;
-  ctx.fillText('MADE FOR THE MOMENT', 158, 722);
-
-  // Vermilion seal, stamped at a slight angle.
+  // A single small vermilion seal, vertically set and slightly hand-stamped.
+  const sealX = subtitleCentre + subtitleWidth * 0.5 + gap + sealSize * 0.5;
   ctx.save();
-  ctx.translate(853, 342);
-  ctx.rotate(-0.108);
-  const sealSize = 146;
-  ctx.globalAlpha = 0.12;
-  ctx.fillStyle = stamp;
-  roundedRect(ctx, -sealSize * 0.5, -sealSize * 0.5, sealSize, sealSize, 20);
+  ctx.translate(sealX, 721);
+  ctx.rotate(-0.052);
+  ctx.fillStyle = rgbaFromHex(visual.stampColor, 0.07);
+  roundedPath(ctx, -sealSize * 0.5, -sealSize * 0.5, sealSize, sealSize, 13);
   ctx.fill();
-  ctx.globalAlpha = 0.98;
-  ctx.strokeStyle = stamp;
-  ctx.lineWidth = 7;
-  roundedRect(ctx, -sealSize * 0.5, -sealSize * 0.5, sealSize, sealSize, 20);
+  ctx.strokeStyle = rgbaFromHex(visual.stampColor, 0.89);
+  ctx.lineWidth = 5.2;
+  roundedPath(ctx, -sealSize * 0.5, -sealSize * 0.5, sealSize, sealSize, 13);
   ctx.stroke();
-  ctx.lineWidth = 2.2;
-  roundedRect(ctx, -sealSize * 0.5 + 11, -sealSize * 0.5 + 11, sealSize - 22, sealSize - 22, 12);
+  ctx.lineWidth = 1.7;
+  roundedPath(ctx, -sealSize * 0.5 + 7, -sealSize * 0.5 + 7, sealSize - 14, sealSize - 14, 8);
   ctx.stroke();
-  ctx.fillStyle = stamp;
-  const seal = visual.sealText;
-  if (seal.length <= 2) {
-    ctx.font = `900 ${seal.length === 1 ? 82 : 61}px ${BRAND_FONT}`;
-    ctx.textAlign = 'center';
-    for (let i = 0; i < seal.length; i++) {
-      const offset = seal.length === 1 ? 1 : (i === 0 ? -31 : 31);
-      ctx.fillText(seal.charAt(i), 0, offset);
-    }
-  } else {
-    const sealFont = seal.length === 3 ? 36 : 32;
-    ctx.font = `900 ${sealFont}px ${BRAND_FONT}`;
-    drawTracked(ctx, seal, 0, 2, 1);
+  ctx.fillStyle = rgbaFromHex(visual.stampColor, 0.91);
+  ctx.font = `900 34px ${DISPLAY_FONT}`;
+  const sealGlyphs = Array.from(visual.sealText);
+  const lineGap = 35;
+  const top = -((sealGlyphs.length - 1) * lineGap) * 0.5 + 1;
+  for (let i = 0; i < sealGlyphs.length; i++) {
+    ctx.fillText(sealGlyphs[i]!, 0, top + i * lineGap);
   }
   ctx.restore();
 
-  // A pair of tiny stars near the seal ties the red accent into the artwork.
-  ctx.fillStyle = stamp;
-  ctx.globalAlpha = 0.94;
-  star(ctx, 907, 225, 11, 3.1, 4);
-  ctx.fill();
-  star(ctx, 929, 251, 5, 1.6, 4);
-  ctx.fill();
-  ctx.fillStyle = ink;
-  ctx.globalAlpha = 0.90;
-  star(ctx, 171, 333, 13, 3.8, 4);
-  ctx.fill();
-  ctx.globalAlpha = 1;
-
   const texture = new THREE.CanvasTexture(canvas as unknown as HTMLCanvasElement);
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.minFilter = THREE.LinearFilter;
   texture.magFilter = THREE.LinearFilter;
-  texture.generateMipmaps = true;
-  texture.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  texture.generateMipmaps = false;
   texture.premultiplyAlpha = false;
   texture.needsUpdate = true;
-
-  let released = false;
   return {
     texture,
     dispose(): void {
-      if (released) return;
-      released = true;
       texture.dispose();
       canvas.width = 1;
       canvas.height = 1;
