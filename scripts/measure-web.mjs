@@ -205,6 +205,18 @@ async function main() {
       });
     })()`;
     const snapshot = async () => JSON.parse(await evaluate(snapshotExpression));
+    const screenshotTelemetry = {};
+    const recordShot = async (name, state) => {
+      const field = (label) => state.domOverlay?.match(new RegExp(`(?:^|\\n)${label}\\n([^\\n]+)`))?.[1]?.trim() ?? null;
+      screenshotTelemetry[name] = {
+        hud: { fps: field('FPS'), frameMs: field('FRAME'), drawCalls: field('DRAW CALLS'), shell: field('SHELL') },
+        metrics: {
+          fps: state.metrics.fps, frameMsAvg: state.metrics.frameMsAvg, frameCount: state.metrics.frameCount,
+          shardsDetached: state.metrics.shardsDetached, shardsTotal: state.metrics.shardsTotal,
+          tier: state.metrics.qualityTier, activePointers: state.metrics.activePointers,
+        },
+      };
+    };
     const physicsSummary = async () => evaluate(`(() => {
       const game = window.__squishGame;
       const p = game.physics;
@@ -238,11 +250,24 @@ async function main() {
         maxOffset, maxMix, maxSpeed, maxPenetration: p.getMaxWallPenetration(), volumeError: p.volumeError,
       };
     })()`);
-    // Capture the intact high-tier hero before the software renderer can trigger fallback.
-    await sleep(260);
+    // Skip cold-start frames: wait until at least 20 rAF frames and one real
+    // FPS window have completed, and the 4 Hz DOM HUD has caught up. Capture
+    // the intact high tier before the slow software renderer triggers fallback.
+    let previewState = null;
+    for (let attempt = 0; attempt < 80; attempt++) {
+      const state = await snapshot();
+      if (state.metrics.qualityTier === 'high' && state.metrics.frameCount >= 20 && state.metrics.fps >= 20
+          && state.metrics.shardsDetached === 0 && /FPS\n(?!0\.0|1\.)/.test(state.domOverlay)) {
+        previewState = state;
+        break;
+      }
+      await sleep(35);
+    }
+    if (!previewState) throw new Error('Game did not complete a warm high-tier preview window before fallback');
     const highShot = await send('Page.captureScreenshot', { format: 'png', fromSurface: true });
     writeFileSync(SCREENSHOT, Buffer.from(highShot.data, 'base64'));
-    await sleep(420);
+    await recordShot('preview', await snapshot());
+    await sleep(350);
     const samples = [];
     const samplingStartedAt = Date.now();
     for (let index = 0; index < 16; index++) {
@@ -298,6 +323,7 @@ async function main() {
     const pressed = await snapshot();
     const pressShot = await send('Page.captureScreenshot', { format: 'png', fromSurface: true });
     writeFileSync(PRESS_SCREENSHOT, Buffer.from(pressShot.data, 'base64'));
+    await recordShot('press', pressed);
     gestures.singleHold = {
       activePointers: pressed.metrics.activePointers,
       lastGesture: pressed.metrics.lastGesture,
@@ -327,8 +353,10 @@ async function main() {
     const afterPinchMove = await snapshot();
     const pinchPhysics = await physicsSummary();
     await sleep(80);
+    const pinchShotState = await snapshot();
     const screenshotResult = await send('Page.captureScreenshot', { format: 'png', fromSurface: true });
     writeFileSync(PINCH_SCREENSHOT, Buffer.from(screenshotResult.data, 'base64'));
+    await recordShot('pinch', pinchShotState);
     await touch('touchEnd', []);
     await sleep(120);
     gestures.afterRelease = await gestureState();
@@ -356,6 +384,7 @@ async function main() {
     const resetShot = await send('Page.captureScreenshot', { format: 'png', fromSurface: true });
     writeFileSync(RESET_SCREENSHOT, Buffer.from(resetShot.data, 'base64'));
     const afterReset = await snapshot();
+    await recordShot('reset', afterReset);
     // The production-like clean preview is a separate URL mode, not a CSS
     // overlay applied to the evidence image. Confirm the debug DOM is absent.
     await send('Page.navigate', { url: `http://127.0.0.1:${address.port}/?clean=1` });
@@ -490,6 +519,20 @@ async function main() {
     const resetPreservedTier = resetSnapshot.metrics.qualityTier === beforeReset.metrics.qualityTier
       && resetSnapshot.metrics.pixelRatio === beforeReset.metrics.pixelRatio
       && resetSnapshot.metrics.qualityTier === 'medium';
+    const shotFps = (name) => Number.parseFloat(screenshotTelemetry[name]?.hud.fps ?? 'NaN');
+    const previewWarmedUp = screenshotTelemetry.preview.metrics.frameCount >= 20
+      && screenshotTelemetry.preview.metrics.fps >= 20
+      && shotFps('preview') >= 20
+      && screenshotTelemetry.preview.metrics.shardsDetached === 0
+      && screenshotTelemetry.preview.hud.shell === '0 / 64';
+    const gestureScreenshotsReal = screenshotTelemetry.press.metrics.activePointers === 1
+      && screenshotTelemetry.press.metrics.shardsDetached > 0
+      && shotFps('press') >= 20
+      && screenshotTelemetry.pinch.metrics.activePointers === 2
+      && screenshotTelemetry.pinch.metrics.shardsDetached > screenshotTelemetry.press.metrics.shardsDetached
+      && shotFps('pinch') >= 20
+      && afterReset.metrics.resetCount === 1 && afterReset.metrics.shardsDetached === 0
+      && shotFps('reset') >= 20;
     const checks = {
       webgl2: before.webgl2 && before.diagnostics.renderer === 'WebGL2',
       glNoError: [before, afterPinchMove, whileResetHeld, resetSnapshot, afterReset].every((state) => state.gl.error === 0),
@@ -533,6 +576,8 @@ async function main() {
       resetPreservesTierAndDpr: resetPreservedTier,
       cleanPreviewHidesDebugHud: cleanPreviewReady,
       recordingCapturedWhenRequested: process.env.MEASURE_RECORD !== '1' || (recording !== null && recording.frames > 20 && recording.bytes > 10000),
+      previewScreenshotSkipsColdStart: previewWarmedUp,
+      pressureScreenshotsUseLiveGestures: gestureScreenshotsReal,
     };
     report = {
       ok: Object.values(checks).every(Boolean),
@@ -559,6 +604,7 @@ async function main() {
       screenshots: { high: SCREENSHOT, press: PRESS_SCREENSHOT, pinch: PINCH_SCREENSHOT, reset: RESET_SCREENSHOT, clean: CLEAN_SCREENSHOT },
       screenshot: SCREENSHOT, pressScreenshot: PRESS_SCREENSHOT, pinchScreenshot: PINCH_SCREENSHOT, resetScreenshot: RESET_SCREENSHOT, cleanScreenshot: CLEAN_SCREENSHOT,
       recording,
+      screenshotTelemetry,
       domOverlay: afterPinchMove.domOverlay,
       resetDomOverlay: afterReset.domOverlay,
     };
