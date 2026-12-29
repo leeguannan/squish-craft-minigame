@@ -40,6 +40,9 @@ const FILM_SEAL_WIDTH = 0.098;
 const FILM_BASE_LIFT = 0.060;
 const BODY_RINGS = 16;
 const BODY_SEGMENTS = 48;
+/** Slightly widened in-plane contour response (pressed squash / pushed drift). */
+const CONTOUR_DISPLACEMENT_GAIN = 1.06;
+const FILM_DISPLACEMENT_GAIN = 1.0;
 
 export interface LocalPoint {
   x: number;
@@ -155,9 +158,12 @@ export class BagRenderer {
   private readonly crustPositions: Float32Array;
   private readonly crustNormals: Float32Array;
   private readonly crustStress: Float32Array;
+  /** 1 once a Voronoi plate has detached; gates the per-cell tonal seed in the shader. */
+  private readonly crustDetached: Float32Array;
   private readonly crustPositionAttribute: THREE.BufferAttribute | null = null;
   private readonly crustNormalAttribute: THREE.BufferAttribute | null = null;
   private readonly crustStressAttribute: THREE.BufferAttribute | null = null;
+  private readonly crustDetachedAttribute: THREE.BufferAttribute | null = null;
   private readonly crustIndices: Uint16Array;
   private readonly crustIndexAttribute: THREE.BufferAttribute | null = null;
   private readonly shardTriangleStart: Int32Array;
@@ -312,6 +318,7 @@ export class BagRenderer {
     this.crustPositions = new Float32Array(crustVertexCount * 3);
     this.crustNormals = new Float32Array(crustVertexCount * 3);
     this.crustStress = new Float32Array(crustVertexCount);
+    this.crustDetached = new Float32Array(crustVertexCount);
     this.crustIndices = new Uint16Array(topo.triangles.length);
     this.shardTriangleStart = new Int32Array(Math.max(1, physics.shardCount)).fill(-1);
     this.shardTriangleCount = new Int32Array(Math.max(1, physics.shardCount));
@@ -327,6 +334,7 @@ export class BagRenderer {
       this.crustPositionAttribute = new THREE.BufferAttribute(this.crustPositions, 3).setUsage(THREE.DynamicDrawUsage);
       this.crustNormalAttribute = new THREE.BufferAttribute(this.crustNormals, 3).setUsage(THREE.DynamicDrawUsage);
       this.crustStressAttribute = new THREE.BufferAttribute(this.crustStress, 1).setUsage(THREE.DynamicDrawUsage);
+      this.crustDetachedAttribute = new THREE.BufferAttribute(this.crustDetached, 1).setUsage(THREE.DynamicDrawUsage);
       this.crustIndexAttribute = new THREE.BufferAttribute(this.crustIndices, 1).setUsage(THREE.DynamicDrawUsage);
       // One static tonal seed per Voronoi shard; shared by all its vertices.
       const crustShades = new Float32Array(crustVertexCount);
@@ -338,6 +346,7 @@ export class BagRenderer {
       this.crustGeometry.setAttribute('position', this.crustPositionAttribute);
       this.crustGeometry.setAttribute('normal', this.crustNormalAttribute);
       this.crustGeometry.setAttribute('aStress', this.crustStressAttribute);
+      this.crustGeometry.setAttribute('aDetached', this.crustDetachedAttribute);
       this.crustGeometry.setAttribute('aShade', new THREE.BufferAttribute(crustShades, 1));
       this.crustGeometry.setIndex(this.crustIndexAttribute);
       this.crustMaterial = shaderMaterial(
@@ -424,6 +433,8 @@ export class BagRenderer {
       FILM_FRAGMENT,
     );
     this.artwork = createFilmPrintArtwork(bridge, visual);
+    const maxAniso = renderer.capabilities.getMaxAnisotropy();
+    this.artwork.texture.anisotropy = Math.min(8, Math.max(1, Number.isFinite(maxAniso) ? maxAniso : 1));
     this.printMaterial = shaderMaterial(
       {
         tPrint: { value: this.artwork.texture },
@@ -622,8 +633,8 @@ export class BagRenderer {
         const oy = this.sampleField(p.offsetY, hx, hy);
         const h = this.sampleField(height, hx, hy);
         const k = vi * 3;
-        bPos[k] = hx + ox;
-        bPos[k + 1] = hy + oy;
+        bPos[k] = hx + ox * CONTOUR_DISPLACEMENT_GAIN;
+        bPos[k + 1] = hy + oy * CONTOUR_DISPLACEMENT_GAIN;
         bPos[k + 2] = this.eggDome(hx, hy) + (h - 1) * dentDepth;
 
         const dhx = (this.sampleField(height, hx + eps, hy) - this.sampleField(height, hx - eps, hy)) / (2 * eps);
@@ -645,11 +656,12 @@ export class BagRenderer {
     this.bodyMixAttribute.needsUpdate = true;
 
     // ---------------------------------------------------------- eggshell
-    if (this.crustGeometry && this.crustPositionAttribute && this.crustNormalAttribute && this.crustStressAttribute) {
+    if (this.crustGeometry && this.crustPositionAttribute && this.crustNormalAttribute && this.crustStressAttribute && this.crustDetachedAttribute) {
       const topo = p.crust;
       const cPos = this.crustPositions;
       const cNorm = this.crustNormals;
       const cStress = this.crustStress;
+      const cDetached = this.crustDetached;
       const epsC = 0.013;
       for (let v = 0; v < topo.vertexCount; v++) {
         const s = topo.vertexShard[v] ?? 0;
@@ -662,8 +674,8 @@ export class BagRenderer {
           const ox = this.sampleField(p.offsetX, hx, hy);
           const oy = this.sampleField(p.offsetY, hx, hy);
           const h = this.sampleField(height, hx, hy);
-          cPos[k] = hx + ox;
-          cPos[k + 1] = hy + oy;
+          cPos[k] = hx + ox * CONTOUR_DISPLACEMENT_GAIN;
+          cPos[k + 1] = hy + oy * CONTOUR_DISPLACEMENT_GAIN;
           cPos[k + 2] = this.eggDome(hx, hy) + (h - 1) * dentDepth + BAG_VIEW.crustLift;
 
           const dhx = (this.sampleField(height, hx + epsC, hy) - this.sampleField(height, hx - epsC, hy)) / (2 * epsC);
@@ -709,10 +721,12 @@ export class BagRenderer {
           cNorm[k + 2] = nz0 * invRot;
           cStress[v] = 0;
         }
+        cDetached[v] = p.shardAttached[s] === 1 ? 0 : 1;
       }
       this.crustPositionAttribute.needsUpdate = true;
       this.crustNormalAttribute.needsUpdate = true;
       this.crustStressAttribute.needsUpdate = true;
+      this.crustDetachedAttribute.needsUpdate = true;
     }
 
     // ------------------------------------------ single instanced garnish
@@ -767,8 +781,8 @@ export class BagRenderer {
         const hVel = Math.abs(this.sampleField(p.heightVelocity, sx, sy));
         const flow = Math.hypot(this.sampleField(p.flowX, sx, sy), this.sampleField(p.flowY, sx, sy));
         const energy = Math.min(1.35, pressure * 0.58 + hDev * 0.54 + hVel * 0.045 + flow * 0.075);
-        positions[k++] = fx + ox * 0.94;
-        positions[k++] = fy + oy * 0.94;
+        positions[k++] = fx + ox * FILM_DISPLACEMENT_GAIN;
+        positions[k++] = fy + oy * FILM_DISPLACEMENT_GAIN;
         positions[k++] = FILM_BASE_LIFT + energy * 0.052;
         strain[v++] = energy;
         energySum += energy;

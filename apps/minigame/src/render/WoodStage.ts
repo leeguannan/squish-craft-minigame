@@ -18,7 +18,7 @@ const WOOD_VERTEX_SHADER = /* glsl */ `
 `;
 
 /**
- * Procedural walnut tabletop. No image textures are fetched or uploaded, so
+ * Procedural pale-oak tabletop. No image textures are fetched or uploaded, so
  * the stage adds one draw call and zero network/storage weight to the package.
  */
 const WOOD_FRAGMENT_SHADER = /* glsl */ `
@@ -72,25 +72,27 @@ const WOOD_FRAGMENT_SHADER = /* glsl */ `
     float pores = smoothstep(0.62, 0.86, fbm(vec2(p.x * 9.0 + warp, p.y * 115.0)));
     float streak = smoothstep(0.48, 0.9, detail);
 
-    vec3 deepWalnut = vec3(0.185, 0.084, 0.043);
-    vec3 warmHeart = vec3(0.455, 0.234, 0.108);
-    vec3 honeyEdge = vec3(0.665, 0.397, 0.195);
-    vec3 colour = mix(deepWalnut, warmHeart, 0.25 + 0.55 * latewood);
-    colour = mix(colour, honeyEdge, streak * 0.24);
-    colour *= 0.82 + fibres * 0.34;
-    colour -= pores * vec3(0.085, 0.06, 0.04);
+    // Bright, warm pale-oak palette: honeyed highlights over a creamy body
+    // with gentle latewood contrast so the dark glass pouch still reads clearly.
+    vec3 warmOak = vec3(0.772, 0.612, 0.425);
+    vec3 paleOak = vec3(0.878, 0.748, 0.573);
+    vec3 honeyEdge = vec3(0.925, 0.812, 0.627);
+    vec3 colour = mix(warmOak, paleOak, 0.28 + 0.52 * latewood);
+    colour = mix(colour, honeyEdge, streak * 0.22);
+    colour *= 0.90 + fibres * 0.17;
+    colour -= pores * vec3(0.070, 0.056, 0.040);
 
-    // Broad softbox reflection on the varnished surface.
+    // Broad softbox reflection on the satin-varnished surface.
     vec2 pool = (uv - vec2(0.34, 0.61)) * vec2(0.95, 1.18);
     float softbox = exp(-dot(pool, pool) * 2.4);
     vec2 sheen = (uv - vec2(0.72, 0.35)) * vec2(1.6, 2.2);
     float bounce = exp(-dot(sheen, sheen) * 3.0);
-    colour *= 0.72 + 0.62 * softbox;
-    colour += vec3(0.12, 0.072, 0.03) * bounce * (0.35 + latewood * 0.45);
+    colour *= 0.86 + 0.26 * softbox;
+    colour += vec3(0.085, 0.066, 0.042) * bounce * (0.30 + latewood * 0.35);
 
     // Gentle table-edge vignette focuses the eye on the empty play area.
     float vignette = smoothstep(0.94, 0.28, length((uv - 0.5) * vec2(1.08, 1.0)));
-    colour *= mix(0.56, 1.0, vignette);
+    colour *= mix(0.76, 1.0, vignette);
     colour += (hash21(gl_FragCoord.xy) - 0.5) / 255.0;
     gl_FragColor = vec4(colour, 1.0);
   }
@@ -168,7 +170,7 @@ export class StageRenderer {
     // then renders the OPP film and print as an overlay in the same frame.
     this.renderer.autoClear = false;
     this.renderer.info.autoReset = false;
-    this.renderer.setClearColor(0x2b170d, 1);
+    this.renderer.setClearColor(0xd4b88f, 1);
     this.applySize(configuration.width, configuration.height, configuration.pixelRatio);
   }
 

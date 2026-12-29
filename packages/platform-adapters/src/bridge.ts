@@ -24,6 +24,7 @@ export type VisibilityState = 'show' | 'hide';
 export type HapticStrength = 'light' | 'medium' | 'heavy';
 export type PointerInputListener = (input: PointerInput) => void;
 export type VisibilityListener = (state: VisibilityState) => void;
+export type AudioInterruptionListener = (active: boolean) => void;
 export type ResizeListener = (viewport: ViewportMetrics) => void;
 export type SubpackageProgressListener = (progress: number) => void;
 
@@ -90,12 +91,25 @@ export interface IPlatformBridge {
   createAudioContext(): unknown | null;
   /** Returns false when haptics are unavailable; never throws. */
   vibrate(strength: HapticStrength): boolean;
+  /**
+   * Tiered short vibration used by M2 gameplay events (shard crack, repinch
+   * reset, strong press). Web maps it to navigator.vibrate when present and
+   * degrades to false otherwise; never throws.
+   */
+  vibrateShort(strength: HapticStrength): boolean;
 
   requestAnimationFrame(callback: FrameCallback): number;
   cancelAnimationFrame(handle: number): void;
 
   onResize(listener: ResizeListener): () => void;
   onVisibilityChange(listener: VisibilityListener): () => void;
+  /**
+   * Host audio-session interruptions (calls, other apps, system audio loss).
+   * listener(true) means audio must pause; listener(false) allows resuming on
+   * the next gesture or immediately when the host permits. Hosts without an
+   * interruption signal return a no-op unsubscribe.
+   */
+  onAudioInterruption(listener: AudioInterruptionListener): () => void;
   /** Binds the primary canvas (web) or global touch stream (WeChat). */
   bindPointerInput(listener: PointerInputListener): () => void;
 

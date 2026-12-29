@@ -256,6 +256,7 @@ async function main() {
     let previewState = null;
     for (let attempt = 0; attempt < 80; attempt++) {
       const state = await snapshot();
+      if (process.env.MEASURE_DEBUG && attempt % 8 === 0) console.error('[preview]', JSON.stringify({ tier: state.metrics.qualityTier, frames: state.metrics.frameCount, fps: state.metrics.fps, detached: state.metrics.shardsDetached, runtimeErrors: runtimeErrors.slice(-2), overlay: (state.domOverlay || '').slice(0, 80) }));
       if (state.metrics.qualityTier === 'high' && state.metrics.frameCount >= 20 && state.metrics.fps >= 20
           && state.metrics.shardsDetached === 0 && /FPS\n(?!0\.0|1\.)/.test(state.domOverlay)) {
         previewState = state;

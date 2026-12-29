@@ -559,10 +559,10 @@ export class SquishPhysics {
             }
             this.mix[i] = clamp01(this.mix[i]! + ge * pressure * this.colorMixRate * dt * 0.9);
             const r = Math.sqrt(r2) || 1;
-            const directional = egg ? 1.9 : 1.25;
-            const spread = egg ? ge * pressure * 1.22 : 0;
-            const targetVX = this.singleVX * ge * directional + (dx / r) * (ring * 0.42 + spread);
-            const targetVY = this.singleVY * ge * directional + (dy / r) * (ring * 0.42 + spread);
+            const directional = egg ? 2.1 : 1.36;
+            const spread = egg ? ge * pressure * 1.46 : 0;
+            const targetVX = this.singleVX * ge * directional + (dx / r) * (ring * 0.47 + spread);
+            const targetVY = this.singleVY * ge * directional + (dy / r) * (ring * 0.47 + spread);
             const blend = Math.min(1, ge * contactFlowBlend + ring * contactFlowBlend * 0.35);
             this.flowX[i] = this.flowX[i]! + (targetVX - this.flowX[i]!) * blend;
             this.flowY[i] = this.flowY[i]! + (targetVY - this.flowY[i]!) * blend;

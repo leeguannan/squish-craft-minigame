@@ -8,12 +8,15 @@ import type {
 import {
   GestureDispatcher,
   type PinchGestureEvent,
+  type ShardDetachedEvent,
   type SingleGestureEvent,
   type SquishPhysics,
 } from '@squish-craft/physics-core';
+import { HAPTIC_STRENGTH_BY_EVENT } from '@squish-craft/audio-synth';
 import type { SkuManifest } from '@squish-craft/sku-schema';
+import { AudioEngine, type AudioDiagnostics } from '../audio/AudioEngine';
 import { DEFAULT_SKU_ID, getMainPackageSku } from '../config/mainCatalog';
-import { PhysicsController } from '../physics/PhysicsController';
+import { PhysicsController, POUCH_WIDTH } from '../physics/PhysicsController';
 import { BagRenderer, type LocalPoint } from '../render/BagRenderer';
 import { StageRenderer, type StageDiagnostics } from '../render/WoodStage';
 import {
@@ -48,6 +51,11 @@ export interface GameDiagnostics extends StageDiagnostics {
   readonly target: string;
   readonly skuId: string;
   readonly capabilities: IPlatformBridge['capabilities'];
+  readonly audio: AudioDiagnostics;
+}
+
+function clamp01(value: number): number {
+  return value < 0 ? 0 : value > 1 ? 1 : value;
 }
 
 /**
@@ -64,6 +72,7 @@ export class Game {
   physicsController: PhysicsController;
   physics: SquishPhysics;
   bagRenderer: BagRenderer;
+  readonly audio: AudioEngine;
 
   private viewport: ViewportMetrics;
   private readonly unsubscribers: Array<() => void> = [];
@@ -87,6 +96,24 @@ export class Game {
   private retiredBagRenderer: BagRenderer | null = null;
   /** Pointer currently captured by the drawn reset pill, or -1 when idle. */
   private resetPointerId = -1;
+  /** Milliseconds since the last non-zero touch/strain input, for the 80 ms bag fade. */
+  private audioStillMs = 0;
+  /** Preallocated audio-rate frame filled in place every frame (zero GC in rAF). */
+  private readonly audioFrame = {
+    pointerSpeed: 0,
+    bagStrainRate: 0,
+    coreShearEnergy: 0,
+    reboundVelocity: 0,
+    stillMs: 0,
+    silent: false,
+    coreMix: 0,
+    squeezeRate: 0,
+    pinchSpeed: 0,
+    pinchAmount: 0,
+    crush: 0,
+  };
+  /** Preallocated shard-event voice request, refilled per detached shard. */
+  private readonly crustRequest = { pool: '', intensity: 0, pan: 0.5, timeMs: 0 };
 
   constructor(bridge: IPlatformBridge) {
     this.bridge = bridge;
@@ -109,6 +136,15 @@ export class Game {
     this.manifest = getMainPackageSku(DEFAULT_SKU_ID);
     this.physicsController = new PhysicsController(this.manifest, this.qualityTier);
     this.physics = this.physicsController.physics;
+    this.audio = new AudioEngine(bridge, {
+      bagProfile: this.manifest.audio.bagProfile,
+      crustPool: this.manifest.audio.crustPool,
+      coreProfile: this.manifest.audio.coreProfile,
+      viscosity: this.manifest.physics.viscosity,
+      elasticity: this.manifest.physics.elasticity,
+      stretchCohesion: this.manifest.physics.stretchCohesion,
+      colorMixRate: this.manifest.physics.colorMixRate,
+    });
     this.bagRenderer = new BagRenderer(
       this.stageRenderer.renderer,
       bridge,
@@ -160,6 +196,7 @@ export class Game {
     this.fpsWorstMs = 0;
     this.stepMsAccum = 0;
     this.stepMsWorst = 0;
+    this.audio.setHidden(false);
     this.animationHandle = this.bridge.requestAnimationFrame(this.frame);
   }
 
@@ -170,6 +207,7 @@ export class Game {
     this.bridge.cancelAnimationFrame(this.animationHandle);
     this.animationHandle = 0;
     this.clearInteraction();
+    this.audio.setHidden(true);
   }
 
   resume(): void {
@@ -191,6 +229,8 @@ export class Game {
     this.metrics.gestureDurationMs = 0;
     this.metrics.resetCount++;
     this.metrics.lastResetAtStep = stepBeforeReset;
+    this.audioStillMs = 0;
+    this.audio.requestHaptic(HAPTIC_STRENGTH_BY_EVENT.repinchReset, perfNow());
     this.syncSimulationMetrics();
     this.renderOnce();
   }
@@ -222,6 +262,7 @@ export class Game {
       target: this.bridge.target,
       skuId: this.metrics.skuId,
       capabilities: this.bridge.capabilities,
+      audio: this.audio.diagnostics(),
     };
   }
 
@@ -243,6 +284,7 @@ export class Game {
     this.fallbackBagRenderer?.dispose();
     this.fallbackBagRenderer = null;
     this.fallbackController = null;
+    this.audio.dispose();
     this.stageRenderer.dispose();
     this.metrics.disposed = true;
     this.metrics.activePointers = 0;
@@ -261,11 +303,14 @@ export class Game {
     this.physicsController.beforeStep(dt);
     const stepStart = perfNow();
     physics.step(dt);
+    physics.drainEvents(this.onCrustEvent);
+    this.physicsController.readAcoustics();
     const stepMs = perfNow() - stepStart;
     metrics.physicsStepMs = stepMs;
     metrics.physicsSteps = physics.stepIndex;
     metrics.physicsVolumeError = physics.volumeError;
     metrics.shardsDetached = physics.detachedCount;
+    this.pumpAudio(rawMs);
 
     this.renderOnce();
     metrics.frameCount++;
@@ -298,6 +343,44 @@ export class Game {
     this.animationHandle = this.bridge.requestAnimationFrame(this.frame);
   };
 
+  /** Copy the latest physical-rate readout into the audio engine (allocation-free). */
+  private pumpAudio(rawMs: number): void {
+    const controller = this.physicsController;
+    const frameDtMs = rawMs > 0 ? Math.min(rawMs, 100) : 0;
+    const pointerSpeed = clamp01(Math.max(controller.squeezeRate, controller.pinchSpeed));
+    const moving =
+      pointerSpeed > 0.02 ||
+      controller.bagStrainRate > 0.02 ||
+      controller.coreShearEnergy > 0.02 ||
+      controller.reboundVelocity > 0.02;
+    this.audioStillMs = moving ? 0 : this.audioStillMs + frameDtMs;
+    const frame = this.audioFrame;
+    frame.pointerSpeed = pointerSpeed;
+    frame.bagStrainRate = controller.bagStrainRate;
+    frame.coreShearEnergy = controller.coreShearEnergy;
+    frame.reboundVelocity = controller.reboundVelocity;
+    frame.stillMs = this.audioStillMs;
+    frame.silent = this.audio.lifecycle.silent;
+    frame.coreMix = controller.coreMix;
+    frame.squeezeRate = controller.squeezeRate;
+    frame.pinchSpeed = controller.pinchSpeed;
+    frame.pinchAmount = controller.pinchAmount;
+    frame.crush = controller.crush;
+    this.audio.update(frame);
+  }
+
+  /** Bound once: one fracture event -> one crust voice request + one light haptic tick. */
+  private readonly onCrustEvent = (event: ShardDetachedEvent): void => {
+    const nowMs = perfNow();
+    const request = this.crustRequest;
+    request.pool = this.manifest.audio.crustPool ?? 'default_crust';
+    request.intensity = clamp01(0.35 + event.stress * 0.9);
+    request.pan = clamp01(event.x / POUCH_WIDTH + 0.5);
+    request.timeMs = nowMs;
+    this.audio.requestCrustVoice(request);
+    this.audio.requestHaptic(HAPTIC_STRENGTH_BY_EVENT.crustCrack, nowMs);
+  };
+
   private renderOnce(): void {
     const renderer = this.stageRenderer.renderer;
     this.bagRenderer.render(renderer, this.stageRenderer.stage.scene, this.stageRenderer.stage.camera);
@@ -327,6 +410,8 @@ export class Game {
   }
 
   private readonly handlePointer = (sample: PointerInput): void => {
+    // First gesture must reach resume()/unlock synchronously inside this call stack.
+    if (sample.phase === 'down') this.audio.onUserGesture();
     const captured = this.resetPointerId;
     if (captured >= 0) {
       // The pill owns one pointer until release; the dispatcher never sees that touch.
@@ -369,6 +454,9 @@ export class Game {
     if (event.phase === 'end' || event.phase === 'cancel') {
       this.physicsController.applySingle(event.phase, 0, 0, 0, 0);
       return;
+    }
+    if (event.phase === 'start') {
+      this.audio.requestHaptic(HAPTIC_STRENGTH_BY_EVENT.strongPress, perfNow());
     }
     this.bagRenderer.screenToLocal(event.x, event.y, this.singlePoint);
     this.bagRenderer.screenVectorToLocal(event.vx, event.vy, this.vectorPoint);

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://squishcraft.local/schemas/sku-manifest-1.0.0.json",
+  "$id": "https://squishcraft.local/schemas/sku-manifest-1.1.0.json",
   "title": "SquishCraft SKU Manifest",
   "description": "Data-driven contract for every squishy SKU. Runtime mirror: packages/sku-schema/src/validate.ts.",
   "type": "object",
@@ -23,7 +23,7 @@
     "bundleBudgetKb"
   ],
   "properties": {
-    "schemaVersion": { "const": "1.0.0" },
+    "schemaVersion": { "const": "1.1.0" },
     "id": { "$ref": "#/$defs/id" },
     "index": { "type": "integer", "minimum": 1, "maximum": 999 },
     "name": { "type": "string", "minLength": 1, "maxLength": 24 },

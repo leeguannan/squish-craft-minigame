@@ -118,3 +118,11 @@ export function canAdmitCrustVoice(activeVoices: number, lastTriggerMs: number, 
     (lastTriggerMs < 0 || nowMs - lastTriggerMs >= AUDIO_SYNTH_CALIBRATION.crustPoolMinIntervalMs)
   );
 }
+
+// M2 procedural synthesis building blocks. They are pure functions/classes and
+// remain free of any host audio object so this package stays Node-testable.
+export * from './profiles';
+export * from './planner';
+export * from './crust-pool';
+export * from './haptics';
+export * from './lifecycle';

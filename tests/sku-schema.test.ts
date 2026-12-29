@@ -44,7 +44,7 @@ const manifests = directories.map(loadManifest);
 const byId = new Map(manifests.map((manifest) => [manifest.id, manifest]));
 
 test('the first catalog contains twelve valid, uniquely identified SKU manifests', () => {
-  assert.equal(SKU_SCHEMA_VERSION, '1.0.0');
+  assert.equal(SKU_SCHEMA_VERSION, '1.1.0');
   assert.equal(directories.length, 12);
   assert.equal(manifests.length, 12);
   assert.equal(byId.size, 12);

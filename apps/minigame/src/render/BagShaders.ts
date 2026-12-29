@@ -20,8 +20,8 @@ export const SHADOW_FRAGMENT = /* glsl */ `
     float ell = length(p * vec2(1.0, 0.96));
     float outer = 1.0 - smoothstep(0.52, 1.0, ell);
     float contact = 1.0 - smoothstep(0.16, 0.66, ell);
-    float alpha = outer * outer * 0.20 + contact * contact * 0.22;
-    gl_FragColor = vec4(vec3(0.035, 0.018, 0.009), alpha);
+    float alpha = outer * outer * 0.17 + contact * contact * 0.21;
+    gl_FragColor = vec4(vec3(0.14, 0.095, 0.06), alpha);
     #include <colorspace_fragment>
   }
 `;
@@ -131,14 +131,17 @@ export const BODY_FRAGMENT = /* glsl */ `
 export const CRUST_VERTEX = /* glsl */ `
   attribute float aStress;
   attribute float aShade;
+  attribute float aDetached;
   varying vec3 vNormal;
   varying float vStress;
   varying float vShade;
+  varying float vDetached;
   varying vec2 vLocal;
   void main() {
     vNormal = normalize(normalMatrix * normal);
     vStress = aStress;
     vShade = aShade;
+    vDetached = aDetached;
     vLocal = position.xy;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
@@ -156,6 +159,7 @@ export const CRUST_FRAGMENT = /* glsl */ `
   varying vec3 vNormal;
   varying float vStress;
   varying float vShade;
+  varying float vDetached;
   varying vec2 vLocal;
   void main() {
     vec3 N = normalize(vNormal);
@@ -164,12 +168,17 @@ export const CRUST_FRAGMENT = /* glsl */ `
     float ndl = clamp(dot(N, L), 0.0, 1.0);
     float rim = pow(clamp(1.0 - max(N.z, 0.0), 0.0, 1.0), 2.1);
     vec3 colour = uCrust * (0.67 + 0.40 * ndl);
+    // Unbroken cells share one neutral seed so the intact shell reads as one
+    // continuous satin surface; the per-cell tonal seed only switches on once
+    // a plate actually detaches from the bag.
+    float loose = clamp(vDetached, 0.0, 1.0);
+    float seed = mix(0.5, vShade, loose);
     // Analytic mineral clouds and sparse pores: satin detail without a
     // full-screen value-noise lookup on the fragment hot path.
-    float mottling = 0.50 + 0.28 * sin(vLocal.x * 9.7 + sin(vLocal.y * 8.1 + vShade * 4.2) * 1.9)
-                          + 0.22 * sin(vLocal.y * 19.4 + vLocal.x * 6.3 + vShade * 7.6);
-    colour *= mix(0.84, 1.09, clamp(mottling * 0.86 + vShade * 0.14, 0.0, 1.0));
-    colour *= mix(0.945, 1.055, vShade);
+    float mottling = 0.50 + 0.28 * sin(vLocal.x * 9.7 + sin(vLocal.y * 8.1 + seed * 4.2) * 1.9)
+                          + 0.22 * sin(vLocal.y * 19.4 + vLocal.x * 6.3 + seed * 7.6);
+    colour *= mix(0.84, 1.09, clamp(mottling * 0.86 + seed * 0.14, 0.0, 1.0));
+    colour *= mix(0.945, 1.055, seed);
     float poreWave = sin(vLocal.x * 96.0 + sin(vLocal.y * 83.0) * 1.6) * sin(vLocal.y * 113.0 + vLocal.x * 13.0);
     float pores = smoothstep(0.78, 0.985, poreWave);
     float stressed = clamp(vStress, 0.0, 1.0);

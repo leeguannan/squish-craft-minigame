@@ -1,4 +1,5 @@
 import type {
+  AudioInterruptionListener,
   BridgeCreateOptions,
   CanvasOptions,
   CanvasSurface,
@@ -105,7 +106,7 @@ export class WebBridge implements IPlatformBridge {
       canvas.style.touchAction = 'none';
       canvas.style.userSelect = 'none';
       canvas.style.outline = 'none';
-      canvas.style.background = '#2a1c12';
+      canvas.style.background = '#d8c09a';
       const parent = doc.body ?? doc.documentElement;
       if (parent) parent.appendChild(canvas);
       this.canvas = canvas;
@@ -147,14 +148,36 @@ export class WebBridge implements IPlatformBridge {
   }
 
   vibrate(strength: HapticStrength): boolean {
-    const nav = this.nav as (Navigator & { vibrate?: (pattern: number | number[]) => boolean }) | undefined;
+    return this.vibrateShort(strength);
+  }
+
+  vibrateShort(strength: HapticStrength): boolean {
+    const nav = this.nav as
+      | (Navigator & {
+          vibrate?: (pattern: number | number[]) => boolean;
+          userActivation?: { hasBeenActive?: boolean };
+        })
+      | undefined;
     if (typeof nav?.vibrate !== 'function') return false;
+    // Browsers reject navigator.vibrate with a console intervention until the
+    // document has received a genuine user gesture. Skip the call instead of
+    // letting the host log a warning on synthetic or not-yet-activated input.
+    const activation = nav.userActivation;
+    if (activation && activation.hasBeenActive === false) return false;
     const pattern = strength === 'heavy' ? 35 : strength === 'medium' ? 20 : 10;
     try {
       return Boolean(nav.vibrate(pattern));
     } catch {
       return false;
     }
+  }
+
+  /**
+   * Browsers expose audio interruptions by suspending the context itself, which
+   * the audio engine watches through statechange; there is no separate host event.
+   */
+  onAudioInterruption(_listener: AudioInterruptionListener): () => void {
+    return () => undefined;
   }
 
   requestAnimationFrame(callback: FrameCallback): number {

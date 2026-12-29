@@ -1,4 +1,4 @@
-export const SKU_SCHEMA_VERSION = '1.0.0' as const;
+export const SKU_SCHEMA_VERSION = '1.1.0' as const;
 
 export const SKU_CATEGORIES = ['crispy', 'creamy', 'fruity', 'mixin'] as const;
 export type SkuCategory = (typeof SKU_CATEGORIES)[number];
