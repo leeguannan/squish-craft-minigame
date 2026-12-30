@@ -1,4 +1,5 @@
 import type {
+  AdPlacement,
   AudioInterruptionListener,
   BridgeCreateOptions,
   CanvasOptions,
@@ -7,11 +8,13 @@ import type {
   GameRecorderBridge,
   HapticStrength,
   IPlatformBridge,
+  InterstitialAdResult,
   PlatformCapabilities,
   PlatformTarget,
   PointerInputListener,
   PointerPhase,
   ResizeListener,
+  RewardedAdResult,
   SharePayload,
   SubpackageProgressListener,
   ViewportMetrics,
@@ -85,7 +88,7 @@ export class WebBridge implements IPlatformBridge {
       vibration: typeof navVibration?.vibrate === 'function',
       rewardedAd: false,
       gameRecorder: false,
-      subpackages: false,
+      subpackages: true,
       share: typeof (this.nav as (Navigator & { share?: unknown }) | undefined)?.share === 'function',
       safeArea: false,
     });
@@ -290,9 +293,55 @@ export class WebBridge implements IPlatformBridge {
   }
 
   loadSubpackage(_name: string, onProgress?: SubpackageProgressListener): Promise<void> {
-    // The browser preview bundles every manifest locally, so a load is already satisfied.
+    // Web has no host subpackage downloads: the manifest is fetched on demand
+    // by readSubpackageFile, so reaching 100% here means "go read it now".
     if (onProgress) onProgress(1);
     return Promise.resolve();
+  }
+
+  readSubpackageFile(entry: string): Promise<string> {
+    const fetchFn = (this.scope as { fetch?: typeof fetch } | undefined)?.fetch ?? globalThis.fetch;
+    if (typeof fetchFn !== 'function') return Promise.reject(new Error('fetch is unavailable'));
+    try {
+      return fetchFn(`./${entry.replace(/^\/+/, '')}`).then((response) => {
+        if (!response.ok) throw new Error(`HTTP ${response.status} while loading ${entry}`);
+        return response.text();
+      });
+    } catch (error) {
+      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+    }
+  }
+
+  readStorage(key: string): string | null {
+    try {
+      const storage = this.win?.localStorage;
+      if (!storage || typeof storage.getItem !== 'function') return null;
+      const value = storage.getItem(key);
+      return typeof value === 'string' ? value : null;
+    } catch {
+      return null;
+    }
+  }
+
+  writeStorage(key: string, value: string): void {
+    try {
+      const storage = this.win?.localStorage;
+      if (!storage || typeof storage.setItem !== 'function') return;
+      storage.setItem(key, value);
+    } catch {
+      // Private browsing / quota denial leaves the in-memory session intact.
+    }
+  }
+
+  showRewardedAd(_placement: AdPlacement): Promise<RewardedAdResult> {
+    // Browser preview has no ad network. This is an explicitly marked local
+    // simulation: the caller must label it as non-real in its UI.
+    return Promise.resolve({ completed: true, simulated: true, reason: 'web_simulation' });
+  }
+
+  showInterstitialAd(): Promise<InterstitialAdResult> {
+    // A safe non-interruptive local fallback: nothing is displayed on web.
+    return Promise.resolve({ shown: false, simulated: true, reason: 'web_simulation' });
   }
 
   share(payload: SharePayload): Promise<boolean> {

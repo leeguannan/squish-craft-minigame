@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const purePackages = ['physics-core', 'sku-schema', 'audio-synth'] as const;
+const purePackages = ['physics-core', 'sku-schema', 'audio-synth', 'game-state'] as const;
 const hostGlobals = ['window', 'document', 'wx', 'tt', 'qg', 'three', 'requestAnimationFrame', 'HTMLCanvasElement', 'WebGLRenderingContext', 'WebGL2RenderingContext'] as const;
 
 function sourceFiles(directory: string): string[] {
@@ -94,7 +94,26 @@ test('all platform-private APIs stay inside platform-adapters', () => {
   assert.equal(/from\s+['"]\.\/wechat['"]/.test(index), false, 'the generic index must not pull the WeChat adapter into web builds');
   const packageJson = JSON.parse(readFileSync(path.join(root, 'packages', 'platform-adapters', 'package.json'), 'utf8')) as Record<string, any>;
   assert.equal(packageJson.exports['./target']['squish-wx'], './src/entries/wx.ts');
+  assert.equal(packageJson.exports['./target']['squish-tt'], './src/entries/tt.ts');
+  assert.equal(packageJson.exports['./target']['squish-harmony'], './src/entries/harmony.ts');
+  assert.equal(packageJson.exports['./target']['squish-xiaomi'], './src/entries/xiaomi.ts');
   assert.equal(packageJson.exports['./target'].default, './src/entries/web.ts');
+});
+
+test('only platform-adapters touches host storage, ads and subpackage APIs', () => {
+  const businessDirs = [
+    path.join(root, 'apps', 'minigame', 'src'),
+    path.join(root, 'packages', 'game-state', 'src'),
+    path.join(root, 'packages', 'physics-core', 'src'),
+    path.join(root, 'packages', 'audio-synth', 'src'),
+    path.join(root, 'packages', 'sku-schema', 'src'),
+  ];
+  for (const directory of businessDirs) {
+    for (const file of sourceFiles(directory)) {
+      const code = executableSource(file);
+      assert.equal(/\b(?:localStorage|wx\.getStorage|tt\.getStorage|qg\.getStorage|navigator\.vibrate|createRewardedVideoAd|createInterstitialAd)\b/.test(code), false, `${path.relative(root, file)} bypasses the platform bridge`);
+    }
+  }
 });
 
 test('neither physics, rendering nor audio branches on a concrete SKU id', () => {
@@ -123,5 +142,5 @@ test('browser entries are separated and the main build ships no host bridge', ()
   assert.match(web, /DomDebugOverlay/);
   assert.equal(/DomDebugOverlay|document\./.test(wx), false);
   const entryFiles = readdirSync(path.join(root, 'apps/minigame/src/entries')).sort();
-  assert.deepEqual(entryFiles, ['web.ts', 'wx.ts']);
+  assert.deepEqual(entryFiles, ['harmony.ts', 'tt.ts', 'web.ts', 'wx.ts', 'xiaomi.ts']);
 });

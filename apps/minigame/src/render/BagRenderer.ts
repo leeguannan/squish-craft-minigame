@@ -518,6 +518,19 @@ export class BagRenderer {
     this.resetButton.setPressed(pressed);
   }
 
+  /**
+   * DIY bagger: re-tints the outer film and scales its gloss. Purely visual
+   * uniform writes (no allocation per frame, no rebuild).
+   */
+  setDiyLook(tintHex: string, glossScale: number): void {
+    const filmTint = this.filmMaterial.uniforms.uTint?.value as THREE.Color | undefined;
+    if (filmTint) filmTint.set(tintHex);
+    const bodyGloss = this.bodyMaterial.uniforms.uGloss;
+    if (bodyGloss) {
+      bodyGloss.value = Math.max(0.02, Math.min(2.5, this.manifest.visual.gloss * (Number.isFinite(glossScale) ? glossScale : 1)));
+    }
+  }
+
   render(renderer: THREE.WebGLRenderer, backgroundScene: THREE.Scene, backgroundCamera: THREE.Camera): void {
     if (this.disposed) return;
     this.updateDynamicLayers();

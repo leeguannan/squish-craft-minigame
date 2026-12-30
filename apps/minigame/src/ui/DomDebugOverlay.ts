@@ -1,5 +1,4 @@
 import type { Game } from '../app/Game';
-import type { SkuManifest } from '@squish-craft/sku-schema';
 
 function element<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -38,11 +37,9 @@ export class DomDebugOverlay {
   private readonly coachProgress: HTMLElement;
   private readonly gestureDetail: HTMLElement;
   private readonly game: Game;
-  private readonly manifest: SkuManifest;
 
-  constructor(game: Game, sku: SkuManifest) {
+  constructor(game: Game) {
     this.game = game;
-    this.manifest = sku;
     const root = element('div', 'hud');
     root.setAttribute('aria-hidden', 'true');
     this.root = root;
@@ -52,9 +49,9 @@ export class DomDebugOverlay {
     brand.append(element('span', 'brand__mark', '捏'));
     const brandCopy = element('div');
     brandCopy.append(
-      element('p', 'brand__eyebrow', 'SQUISHCRAFT · M1 LIVE'),
+      element('p', 'brand__eyebrow', 'SQUISHCRAFT · M3 LIVE'),
       element('h1', 'brand__title', '捏捏工坊'),
-      element('p', 'brand__sub', `${sku.name} ${sku.englishLabel} · ${sku.stampText}`),
+      element('p', 'brand__sub', 'BAG COLLECTION · DIY · ASMR'),
     );
     brand.append(brandCopy);
     top.append(brand);
@@ -74,7 +71,7 @@ export class DomDebugOverlay {
     coachTop.append(element('span', 'coach__dot'), (this.coachStep = element('span', undefined, 'STEP 01 / 04')));
     this.coachProgress = element('span', 'coach__progress', '○ ○ ○ ○');
     coachTop.append(this.coachProgress);
-    this.coachTitle = element('p', 'coach__title', sku.guidance.initial);
+    this.coachTitle = element('p', 'coach__title', game.manifest.guidance.initial);
     this.gestureDetail = element('p', 'coach__hint', '单指 · 按压推挤   /   双指 · 捏合拉伸   /   重捏 · 复原');
     coach.append(coachTop, this.coachTitle, this.gestureDetail);
     bottom.append(coach);
@@ -115,10 +112,12 @@ export class DomDebugOverlay {
       if (value > maxMix) maxMix = value;
     }
     const stage = this.stageIndex(maxMix);
-    const guidance = this.manifest.guidance;
+    const guidance = this.game.manifest.guidance;
     this.coachTitle.textContent = stage === 0 ? guidance.initial : stage === 1 ? guidance.cracked : stage === 2 ? guidance.kneading : guidance.mastered;
     this.coachStep.textContent = `STEP 0${stage + 1} / 04`;
     this.coachProgress.textContent = stage === 0 ? '● ○ ○ ○' : stage === 1 ? '● ● ○ ○' : stage === 2 ? '● ● ● ○' : '● ● ● ●';
     this.root.dataset.stage = String(stage);
+    const brandSub = this.root.querySelector('.brand__sub');
+    if (brandSub) brandSub.textContent = `${this.game.manifest.name} · ${this.game.manifest.englishLabel} · ${this.game.manifest.stampText}`;
   };
 }

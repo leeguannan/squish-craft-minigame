@@ -11,10 +11,18 @@
     "./wechat": "./src/wechat.ts",
     "./target": {
       "squish-wx": "./src/entries/wx.ts",
+      "squish-tt": "./src/entries/tt.ts",
+      "squish-harmony": "./src/entries/harmony.ts",
+      "squish-xiaomi": "./src/entries/xiaomi.ts",
       "default": "./src/entries/web.ts"
     },
     "./target-web": "./src/entries/web.ts",
-    "./target-wx": "./src/entries/wx.ts"
+    "./target-wx": "./src/entries/wx.ts",
+    "./douyin": "./src/douyin.ts",
+    "./quickgame": "./src/quickgame.ts",
+    "./target-tt": "./src/entries/tt.ts",
+    "./target-harmony": "./src/entries/harmony.ts",
+    "./target-xiaomi": "./src/entries/xiaomi.ts"
   },
   "sideEffects": false,
   "scripts": {

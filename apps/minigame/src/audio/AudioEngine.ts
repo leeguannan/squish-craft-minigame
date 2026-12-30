@@ -258,7 +258,7 @@ interface MutableAcousticFrame {
 
 export class AudioEngine implements AudioSynthContract {
   readonly channels: readonly AudioChannel[] = AUDIO_CHANNELS;
-  readonly planner: SynthesisPlanner;
+  planner: SynthesisPlanner;
   readonly lifecycle = new AudioLifecycle();
   readonly crustPool: CrustVoicePool;
   readonly hapticGate = new HapticGate();
@@ -279,6 +279,7 @@ export class AudioEngine implements AudioSynthContract {
     crush: 0,
   };
   private graph: GraphHandles | null = null;
+  private readonly seed: number;
   private disposed = false;
   private hapticsEnabled = true;
   private lastUpdateMs = -1;
@@ -308,29 +309,61 @@ export class AudioEngine implements AudioSynthContract {
     this.now =
       options.now ??
       (perf && typeof perf.now === 'function' ? () => perf.now() : () => Date.now());
-    this.planner = new SynthesisPlanner(manifest.bagProfile, manifest.crustPool, manifest.coreProfile, {
+    this.seed = options.seed ?? 0x2473a11;
+    this.planner = this.makePlanner(manifest);
+    this.crustPool = new CrustVoicePool(AUDIO_SYNTH_CALIBRATION.crustPoolMaxVoices, options.seed ?? 0x51c7c0de);
+    // Never construct AudioContext at page load: browsers and mini-game hosts
+    // emit autoplay warnings for a suspended context created before a gesture.
+    // The graph is built lazily inside the first synchronous touch gesture.
+    this.unsubscribers.push(bridge.onAudioInterruption(this.onAudioInterruption));
+  }
+
+  private makePlanner(manifest: AudioManifestSlice): SynthesisPlanner {
+    return new SynthesisPlanner(manifest.bagProfile, manifest.crustPool, manifest.coreProfile, {
       viscosity: manifest.viscosity,
       elasticity: manifest.elasticity,
       stretchCohesion: manifest.stretchCohesion,
       colorMixRate: manifest.colorMixRate,
     });
-    this.crustPool = new CrustVoicePool(AUDIO_SYNTH_CALIBRATION.crustPoolMaxVoices, options.seed ?? 0x51c7c0de);
-    if (bridge.capabilities.webaudio) {
-      try {
-        this.graph = this.buildGraph(bridge, options.seed ?? 0x2473a11);
-      } catch (error) {
-        this.graph = null;
-        this.lastErrorText = error instanceof Error ? error.message : String(error);
-      }
-    }
-    this.unsubscribers.push(bridge.onAudioInterruption(this.onAudioInterruption));
+  }
+
+  /**
+   * Switch acoustic profiles (SKU change). Replaces the planner and, when a
+   * context already exists, rebuilds its graph with the new profile; otherwise
+   * the next gesture builds it from the new planner.
+   */
+  configure(manifest: AudioManifestSlice): void {
+    if (this.disposed) return;
+    this.planner = this.makePlanner(manifest);
+    this.crustPool.reset();
     if (this.graph) {
-      try {
-        this.graph.ctx.onstatechange = this.onContextStateChange;
-      } catch {
-        // Some minimal contexts expose a read-only onstatechange; polling update() covers them.
-      }
+      this.closeGraph();
+      if (!this.ensureGraph()) return;
+      this.lifecycle.markRunning(false);
+      void this.tryResumeFromLifecycle();
     }
+  }
+
+  /** Build the lazy audio graph on demand; safe to call repeatedly. */
+  private ensureGraph(): boolean {
+    if (this.disposed) return false;
+    if (this.graph) return true;
+    if (!this.bridge.capabilities.webaudio) return false;
+    try {
+      this.graph = this.buildGraph(this.bridge, this.seed);
+    } catch (error) {
+      this.graph = null;
+      this.lastErrorText = error instanceof Error ? error.message : String(error);
+      return false;
+    }
+    const graph = this.graph;
+    if (!graph) return false;
+    try {
+      graph.ctx.onstatechange = this.onContextStateChange;
+    } catch {
+      // Some minimal contexts expose a read-only onstatechange; polling update() covers them.
+    }
+    return true;
   }
 
   get available(): boolean {
@@ -342,18 +375,20 @@ export class AudioEngine implements AudioSynthContract {
   /** Must be called synchronously from the first pointer-down / touch-start. */
   onUserGesture(): void {
     if (this.disposed) return;
+    // Build + resume synchronously inside the gesture call stack (iOS / WeChat requirement).
+    this.ensureGraph();
     const action = this.lifecycle.onUserGesture();
-    if (action === 'none') return;
     if (!this.graph) {
-      this.lifecycle.markRunning(false);
+      if (action !== 'none') this.lifecycle.markRunning(false);
       return;
     }
-    // Call resume() synchronously inside the gesture call stack (iOS / WeChat requirement).
+    if (action === 'none') return;
     void this.tryResumeFromLifecycle();
   }
 
   unlock(): Promise<boolean> {
-    if (this.disposed || !this.graph) return Promise.resolve(false);
+    if (this.disposed) return Promise.resolve(false);
+    if (!this.graph && !this.ensureGraph()) return Promise.resolve(false);
     return this.tryResumeFromLifecycle();
   }
 
@@ -514,6 +549,14 @@ export class AudioEngine implements AudioSynthContract {
       }
     }
     this.unsubscribers = [];
+    this.closeGraph();
+    this.crustPool.reset();
+    this.hapticGate.reset();
+    this.lifecycle.reset();
+  }
+
+  /** Disconnect and close the current graph without touching engine-level policy. */
+  private closeGraph(): void {
     const graph = this.graph;
     this.graph = null;
     if (!graph) return;
@@ -542,9 +585,6 @@ export class AudioEngine implements AudioSynthContract {
     } catch {
       // ignore
     }
-    this.crustPool.reset();
-    this.hapticGate.reset();
-    this.lifecycle.reset();
   }
 
   /* --------------------------------- private ------------------------------ */

@@ -66,6 +66,26 @@ export interface SharePayload {
   readonly title: string;
   readonly imageUrl?: string;
   readonly query?: string;
+  /** Douyin only: recorded clip path to share as a video card (other hosts ignore it). */
+  readonly videoPath?: string;
+  readonly videoTopics?: readonly string[];
+}
+
+/** Placements are stable analytics keys; hosts map them to their own ad units. */
+export type AdPlacement = 'unlock_sku' | 'daily_box' | 'diy_rare' | 'ambient_sound';
+
+export interface RewardedAdResult {
+  /** True only when the host reports the user watched the ad to its reward point. */
+  readonly completed: boolean;
+  /** True when this was a local simulation (browser preview) and never a real ad. */
+  readonly simulated: boolean;
+  readonly reason?: 'watched' | 'skipped' | 'no_fill' | 'error' | 'web_simulation' | 'not_supported';
+}
+
+export interface InterstitialAdResult {
+  readonly shown: boolean;
+  readonly simulated: boolean;
+  readonly reason?: 'shown' | 'no_fill' | 'error' | 'web_simulation' | 'not_supported';
 }
 
 /**
@@ -119,6 +139,22 @@ export interface IPlatformBridge {
   share(payload: SharePayload): Promise<boolean>;
   /** Optional recorder capability; null on hosts without it. */
   getRecorder(): GameRecorderBridge | null;
+
+  /** Local key-value persistence (web localStorage, wx getStorageSync, ...). */
+  readStorage(key: string): string | null;
+  writeStorage(key: string, value: string): void;
+  /**
+   * Reads a text file that belongs to an already loaded subpackage. Web fetches
+   * it relative to the page; mini-game hosts read the code package.
+   */
+  readSubpackageFile(entry: string): Promise<string>;
+  /**
+   * User-initiated rewarded placement. Web preview resolves a clearly marked
+   * local simulation (`simulated: true`) without contacting any ad network.
+   */
+  showRewardedAd(placement: AdPlacement): Promise<RewardedAdResult>;
+  /** Host interstitial. Callers must apply the game-state frequency policy first. */
+  showInterstitialAd(): Promise<InterstitialAdResult>;
 }
 
 /** Semantic alias used in the architecture documents. */
@@ -129,4 +165,11 @@ export interface BridgeCreateOptions {
   readonly host?: unknown;
   /** Test/embedding injection for the global rAF/timer scope. */
   readonly global?: unknown;
+  /** Ad-unit configuration supplied by the hosting target; never hard-coded in business code. */
+  readonly ads?: PlatformAdsConfig;
+}
+
+export interface PlatformAdsConfig {
+  readonly rewardedAdUnitId?: string;
+  readonly interstitialAdUnitId?: string;
 }

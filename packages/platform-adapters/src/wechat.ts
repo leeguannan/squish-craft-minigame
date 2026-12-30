@@ -1,4 +1,5 @@
 import type {
+  AdPlacement,
   AudioInterruptionListener,
   BridgeCreateOptions,
   CanvasOptions,
@@ -7,7 +8,10 @@ import type {
   GameRecorderBridge,
   HapticStrength,
   IPlatformBridge,
+  InterstitialAdResult,
+  PlatformAdsConfig,
   PlatformCapabilities,
+  RewardedAdResult,
   PlatformTarget,
   PointerInputListener,
   PointerPhase,
@@ -80,7 +84,32 @@ export interface WxShareOptions {
 }
 
 /** Test/embedding host seam. Real builds receive the global `wx` object. */
+export interface WxReadFileResult {
+  readonly data: unknown;
+}
+
+export interface WxFileSystemManagerLike {
+  readFile?(options: {
+    readonly filePath: string;
+    readonly encoding: string;
+    readonly success: (result: WxReadFileResult) => void;
+    readonly fail: (error: unknown) => void;
+  }): void;
+}
+
+export interface WxAdLike {
+  show?(): Promise<void> | void;
+  load?(): Promise<void> | void;
+  onClose?(callback: (result?: { readonly isEnded?: boolean }) => void): void;
+  offClose?(callback: (result?: { readonly isEnded?: boolean }) => void): void;
+  onError?(callback: (error: unknown) => void): void;
+  offError?(callback: (error: unknown) => void): void;
+}
+
 export interface WxRuntimeLike {
+  getStorageSync?(key: string): unknown;
+  setStorageSync?(key: string, value: string): void;
+  getFileSystemManager?(): WxFileSystemManagerLike;
   createCanvas?(): WxCanvasLike;
   getWindowInfo?(): WxWindowInfoLike;
   getSystemInfoSync?(): WxWindowInfoLike;
@@ -107,7 +136,8 @@ export interface WxRuntimeLike {
   offTouchCancel?(callback: (event: WxTouchEventLike) => void): void;
   loadSubpackage?(options: WxLoadSubpackageOptions): WxLoadSubpackageTaskLike | void;
   shareAppMessage?(options: WxShareOptions): void;
-  createRewardedVideoAd?(options: { readonly adUnitId: string }): unknown;
+  createRewardedVideoAd?(options: { readonly adUnitId: string }): WxAdLike;
+  createInterstitialAd?(options: { readonly adUnitId: string }): WxAdLike;
   getGameRecorderManager?(): unknown;
 }
 
@@ -153,6 +183,9 @@ export class WeChatBridge implements IPlatformBridge {
   private readonly host: WxRuntimeLike;
   private readonly scope: WxGlobalScope;
   private primaryCanvas: WxCanvasLike | null = null;
+  private readonly ads: PlatformAdsConfig;
+  private readonly rewardedAds = new Map<string, WxAdLike>();
+  private interstitialAd: WxAdLike | null = null;
   private viewWidth = 375;
   private viewHeight = 667;
   private readonly sample: MutablePointerSample = { pointerId: -1, phase: 'down', x: 0, y: 0, timeMs: 0 };
@@ -165,6 +198,7 @@ export class WeChatBridge implements IPlatformBridge {
       throw new Error('WeChatBridge requires the wx runtime (global wx or options.host)');
     }
     this.host = host;
+    this.ads = options.ads ?? {};
     this.capabilities = Object.freeze({
       webgl2: typeof host.createCanvas === 'function',
       webaudio: typeof host.createWebAudioContext === 'function',
@@ -375,6 +409,125 @@ export class WeChatBridge implements IPlatformBridge {
 
   getRecorder(): GameRecorderBridge | null {
     return null;
+  }
+
+  readStorage(key: string): string | null {
+    if (typeof this.host.getStorageSync !== 'function') return null;
+    try {
+      const value = this.host.getStorageSync(key);
+      return typeof value === 'string' ? value : null;
+    } catch {
+      return null;
+    }
+  }
+
+  writeStorage(key: string, value: string): void {
+    if (typeof this.host.setStorageSync !== 'function') return;
+    try {
+      this.host.setStorageSync(key, value);
+    } catch {
+      // Storage denial must never break play.
+    }
+  }
+
+  readSubpackageFile(entry: string): Promise<string> {
+    const manager = typeof this.host.getFileSystemManager === 'function' ? this.host.getFileSystemManager() : undefined;
+    if (!manager || typeof manager.readFile !== 'function') {
+      return Promise.reject(new Error('wx.getFileSystemManager().readFile is unavailable in this runtime'));
+    }
+    return new Promise<string>((resolve, reject) => {
+      try {
+        manager.readFile!({
+          filePath: entry,
+          encoding: 'utf8',
+          success: (result) => resolve(typeof result.data === 'string' ? result.data : String(result.data)),
+          fail: (error) => reject(new Error(`wx readFile("${entry}") failed: ${formatHostError(error)}`)),
+        });
+      } catch (error) {
+        reject(new Error(`wx readFile("${entry}") threw: ${formatHostError(error)}`));
+      }
+    });
+  }
+
+  showRewardedAd(placement: AdPlacement): Promise<RewardedAdResult> {
+    void placement;
+    const host = this.host;
+    const adUnitId = this.ads.rewardedAdUnitId;
+    if (typeof host.createRewardedVideoAd !== 'function' || !adUnitId) {
+      return Promise.resolve({ completed: false, simulated: false, reason: 'not_supported' });
+    }
+    let ad = this.rewardedAds.get(adUnitId);
+    if (!ad) {
+      try {
+        ad = host.createRewardedVideoAd({ adUnitId });
+        this.rewardedAds.set(adUnitId, ad);
+      } catch {
+        return Promise.resolve({ completed: false, simulated: false, reason: 'error' });
+      }
+    }
+    const instance = ad;
+    return new Promise<RewardedAdResult>((resolve) => {
+      let settled = false;
+      const onClose = (result?: { readonly isEnded?: boolean }): void => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        const ended = result === undefined || result.isEnded === true;
+        resolve(ended
+          ? { completed: true, simulated: false, reason: 'watched' }
+          : { completed: false, simulated: false, reason: 'skipped' });
+      };
+      const onError = (): void => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve({ completed: false, simulated: false, reason: 'error' });
+      };
+      const cleanup = (): void => {
+        try { instance.offClose?.(onClose); } catch { /* ignore */ }
+        try { instance.offError?.(onError); } catch { /* ignore */ }
+      };
+      try {
+        instance.onClose?.(onClose);
+        instance.onError?.(onError);
+        const shown = instance.show?.();
+        Promise.resolve(shown).catch(() => {
+          if (typeof instance.load !== 'function') throw new Error('no ad load fallback');
+          return Promise.resolve(instance.load!()).then(() => { instance.show?.(); });
+        }).catch(onError);
+      } catch {
+        onError();
+      }
+    });
+  }
+
+  showInterstitialAd(): Promise<InterstitialAdResult> {
+    const host = this.host;
+    const adUnitId = this.ads.interstitialAdUnitId;
+    if (typeof host.createInterstitialAd !== 'function' || !adUnitId) {
+      return Promise.resolve({ shown: false, simulated: false, reason: 'not_supported' });
+    }
+    if (!this.interstitialAd) {
+      try {
+        this.interstitialAd = host.createInterstitialAd({ adUnitId });
+      } catch {
+        return Promise.resolve({ shown: false, simulated: false, reason: 'error' });
+      }
+    }
+    const ad = this.interstitialAd;
+    return Promise.resolve(ad.show?.()).then(
+      () => ({ shown: true, simulated: false, reason: 'shown' as const }),
+      () => {
+        if (typeof ad.load !== 'function') return { shown: false, simulated: false, reason: 'no_fill' as const };
+        return Promise.resolve(ad.load()).then(
+          () => Promise.resolve(ad.show?.()).then(
+            () => ({ shown: true, simulated: false, reason: 'shown' as const }),
+            () => ({ shown: false, simulated: false, reason: 'no_fill' as const }),
+          ),
+          () => ({ shown: false, simulated: false, reason: 'no_fill' as const }),
+        );
+      },
+    );
   }
 
   private getPixelRatio(): number {

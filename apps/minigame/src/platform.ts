@@ -11,4 +11,4 @@ export function createBridge(options: BridgeCreateOptions = {}): IPlatformBridge
   return createPlatformBridge(options);
 }
 
-export const TARGET_PLATFORM: 'web' | 'wx' = __TARGET_PLATFORM__;
+export const TARGET_PLATFORM: 'web' | 'wx' | 'tt' | 'harmony' | 'xiaomi' = __TARGET_PLATFORM__;
