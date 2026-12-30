@@ -58,7 +58,7 @@ test('the first catalog contains twelve valid, uniquely identified SKU manifests
     const manifest = byId.get(directory);
     assert.ok(manifest);
     assert.equal(manifest.id, directory);
-    assert.equal(manifest.bundleBudgetKb <= 350, true);
+    assert.equal(manifest.bundleBudgetKb <= 1536, true);
     assert.ok(Number.isFinite(manifest.bundleBudgetKb) && manifest.bundleBudgetKb > 0);
   }
 });
@@ -104,7 +104,7 @@ test('the machine-readable schema version stays aligned with the runtime schema'
     assert.ok(schema.properties[key], `schema describes ${key}`);
   }
   assert.equal(schema.additionalProperties, false);
-  assert.equal(schema.properties.bundleBudgetKb.maximum, 350);
+  assert.equal(schema.properties.bundleBudgetKb.maximum, 1536);
   assert.equal(schema.properties.physics.properties.crustShardCount.minimum, 0, 'crustless recipes declare zero shards');
   assert.equal(schema.properties.physics.properties.crustShardCount.maximum, SKU_MANIFEST_LIMITS.shardMax);
   assert.equal(schema.properties.particles.properties.count.maximum, SKU_MANIFEST_LIMITS.particleCountMax);
@@ -154,9 +154,9 @@ test('identity, labels, enums, versions and string hygiene are validated', () =>
   }
 });
 
-test('numbers are finite and bounded, with the SKU incremental budget capped at 350 KB', () => {
+test('numbers are finite and bounded, with the SKU incremental budget capped at 1536 KB (1.5 MB)', () => {
   const cases: Array<[(draft: Record<string, any>) => void, string]> = [
-    [(d) => { d.bundleBudgetKb = 351; }, '$.bundleBudgetKb'],
+    [(d) => { d.bundleBudgetKb = 1537; }, '$.bundleBudgetKb'],
     [(d) => { d.bundleBudgetKb = 31; }, '$.bundleBudgetKb'],
     [(d) => { d.bundleBudgetKb = Number.NaN; }, '$.bundleBudgetKb'],
     [(d) => { d.bundleBudgetKb = Number.POSITIVE_INFINITY; }, '$.bundleBudgetKb'],

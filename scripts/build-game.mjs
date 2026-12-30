@@ -7,9 +7,14 @@ import { gzipSync } from 'node:zlib';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const target = process.argv[2] ?? process.env.TARGET_PLATFORM ?? 'web';
+// M4 budget (AGENTS.md + docs/02): internal main ≤ 2.8 MB under the 4 MB
+// platform hard cap; one SKU subpackage ≤ 1.5 MB (1536 KB); main + all
+// subpackages ≤ 30 MB free-hosting envelope. No remote JS download is allowed.
 const MAIN_PACKAGE_LIMIT_BYTES = 2.8 * 1024 * 1024;
-const SKU_BUDGET_LIMIT_KB = 350;
+const OFFICIAL_PACKAGE_HARD_LIMIT_BYTES = 4 * 1024 * 1024;
+const SKU_BUDGET_LIMIT_KB = 1536;
 const SKU_BUDGET_LIMIT_BYTES = SKU_BUDGET_LIMIT_KB * 1024;
+const TOTAL_PACKAGE_LIMIT_BYTES = 30 * 1024 * 1024;
 const MINI_TARGETS = new Set(['wx', 'tt', 'harmony', 'xiaomi']);
 const TARGETS = new Set(['web', ...MINI_TARGETS]);
 
@@ -50,6 +55,12 @@ function formatKb(bytes) {
 async function assertMainBudget(measurement, label) {
   if (measurement.rawBytes > MAIN_PACKAGE_LIMIT_BYTES || measurement.gzipBytes > MAIN_PACKAGE_LIMIT_BYTES) {
     throw new Error(`${label} main package is ${formatKb(measurement.rawBytes)} raw / ${formatKb(measurement.gzipBytes)} gzip, above 2.8 MB`);
+  }
+}
+
+async function assertTotalBudget(measurement, label) {
+  if (measurement.rawBytes > TOTAL_PACKAGE_LIMIT_BYTES || measurement.gzipBytes > TOTAL_PACKAGE_LIMIT_BYTES) {
+    throw new Error(`${label} total package (main + subpackages) is ${formatKb(measurement.rawBytes)} raw / ${formatKb(measurement.gzipBytes)} gzip, above 30 MB`);
   }
 }
 
@@ -111,27 +122,36 @@ async function buildWeb() {
   const outDir = join(root, 'dist/web');
   await copyCatalogTo(outDir);
   const files = await listFiles(outDir);
+  // On-demand SKU manifests live under skus/ and are excluded from the web main
+  // shell budget, exactly like subpackages on the native mini-game targets.
+  const mainFiles = files.filter((file) => !relative(outDir, file).startsWith('skus/'));
+  const main = await measure(mainFiles);
   const total = await measure(files);
-  await assertMainBudget(total, 'Web');
+  await assertMainBudget(main, 'Web');
   const gameJs = files.find((file) => file.endsWith('/game.js'));
   if (!gameJs) throw new Error('Web build did not emit game.js');
   const code = await readFile(gameJs, 'utf8');
   if (code.includes('createInnerAudioContext') || code.includes('WeChatBridge')) {
     throw new Error('Web target leaked a native mini-game adapter; check TARGET_PLATFORM tree-shaking');
   }
+  await assertTotalBudget(total, 'Web');
   const skuBudgets = await measureSkuPayloads('Web');
   const report = {
     target: 'web',
     generatedAt: new Date().toISOString(),
     outDir: relative(root, outDir),
-    mainPackage: total,
+    mainPackage: main,
+    mainPackageLimitMb: 2.8,
     treeShaking: { wechatAdapterPresent: false },
     skuBudgets,
     skuBudgetLimitKb: SKU_BUDGET_LIMIT_KB,
+    totalPackageLimitMb: 30,
+    totalPackage: { rawBytes: total.rawBytes, gzipBytes: total.gzipBytes, withinBudget: true },
+    officialMainPackageHardLimitMb: 4,
   };
   await writeReport('build-web.json', report);
-  console.log(`[build:web] main package raw ${formatKb(total.rawBytes)} (${total.rawBytes} bytes), per-file gzip sum ${formatKb(total.gzipBytes)}; budget 2.80 MB OK`);
-  console.log(`[build:web] ${skuBudgets.length} SKU payloads copied to dist/web/skus and within budget`);
+  console.log(`[build:web] main package raw ${formatKb(main.rawBytes)} (${main.rawBytes} bytes), per-file gzip sum ${formatKb(main.gzipBytes)}; budget 2.80 MB OK; total raw ${formatKb(total.rawBytes)} ≤ 30 MB OK`);
+  console.log(`[build:web] ${skuBudgets.length} SKU payloads copied to dist/web/skus and within budget (≤ ${SKU_BUDGET_LIMIT_KB} KB each)`);
 }
 
 async function buildMini(name, marker) {
@@ -201,6 +221,12 @@ async function buildMini(name, marker) {
   const main = await measure(mainFiles);
   await assertMainBudget(main, name);
   const subpackageMeasurement = await measure(allFiles.filter((file) => !mainFiles.includes(file)));
+  const totalPackage = {
+    rawBytes: main.rawBytes + subpackageMeasurement.rawBytes,
+    gzipBytes: main.gzipBytes + subpackageMeasurement.gzipBytes,
+    withinBudget: true,
+  };
+  await assertTotalBudget(totalPackage, name);
   const report = {
     target: name,
     generatedAt: new Date().toISOString(),
@@ -208,14 +234,18 @@ async function buildMini(name, marker) {
     mainPackage: main,
     mainSkuIds,
     subpackages: { count: subpackages.length, total: subpackageMeasurement },
+    totalPackage,
+    totalPackageLimitMb: 30,
+    officialMainPackageHardLimitMb: 4,
+    officialMainPackageHardLimitBytes: OFFICIAL_PACKAGE_HARD_LIMIT_BYTES,
     skuBudgets: skuReport,
     skuBudgetLimitKb: SKU_BUDGET_LIMIT_KB,
     treeShaking: { webAdapterPresent: false, nativeAdapterPresent: true },
   };
   await writeReport(`build-${name}.json`, report);
   await writeReport(`esbuild-${name}-meta.json`, result.metafile);
-  console.log(`[build:${name}] main package raw ${formatKb(main.rawBytes)} (${main.rawBytes} bytes), gzip sum ${formatKb(main.gzipBytes)}; budget 2.80 MB OK`);
-  console.log(`[build:${name}] ${subpackages.length} SKU subpackages within budget; main SKUs: ${mainSkuIds.join(', ')}`);
+  console.log(`[build:${name}] main package raw ${formatKb(main.rawBytes)} (${main.rawBytes} bytes), gzip sum ${formatKb(main.gzipBytes)}; budget 2.80 MB OK; total package ${formatKb(totalPackage.rawBytes)} raw ≤ 30 MB OK`);
+  console.log(`[build:${name}] ${subpackages.length} SKU subpackages within budget (≤ ${SKU_BUDGET_LIMIT_KB} KB each); main SKUs: ${mainSkuIds.join(', ')}`);
 }
 
 if (target === 'web') await buildWeb();

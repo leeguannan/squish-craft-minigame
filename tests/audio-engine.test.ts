@@ -634,6 +634,7 @@ test('haptics switch takes effect immediately and hidden/interrupted hosts stay 
 test('lifecycle unlocks synchronously on gesture, suspends on hide/interruption and resumes only when allowed', async () => {
   const { ctx, mock, engine } = setup();
   assert.equal(engine.diagnostics().phase, 'locked');
+  assert.equal(engine.backendLabel, '待解锁');
   assert.equal(ctx.resumeCalls, 0);
 
   engine.onUserGesture();
@@ -641,6 +642,11 @@ test('lifecycle unlocks synchronously on gesture, suspends on hide/interruption 
   await flush();
   assert.equal(engine.diagnostics().phase, 'running');
   assert.equal(engine.diagnostics().unlocked, true);
+  assert.equal(engine.backendLabel, '运行中');
+  engine.setMasterMuted(true);
+  assert.equal(engine.backendLabel, '运行中 · 静音');
+  engine.setMasterMuted(false);
+  assert.equal(engine.backendLabel, '运行中');
   engine.onUserGesture();
   await flush();
   assert.equal(ctx.resumeCalls, 1, 'already-running context is not resumed again');
@@ -649,6 +655,7 @@ test('lifecycle unlocks synchronously on gesture, suspends on hide/interruption 
   engine.setHidden(true);
   assert.equal(ctx.suspendCalls, 1);
   assert.equal(engine.diagnostics().phase, 'suspended');
+  assert.equal(engine.backendLabel, '后台暂停');
   assert.equal(engine.diagnostics().silent, true);
   engine.setHidden(true);
   assert.equal(ctx.suspendCalls, 1, 'repeated hide is idempotent');
@@ -657,11 +664,13 @@ test('lifecycle unlocks synchronously on gesture, suspends on hide/interruption 
   assert.equal(ctx.resumeCalls, 2);
   assert.equal(engine.diagnostics().phase, 'running');
   assert.equal(engine.diagnostics().silent, false);
+  assert.equal(engine.backendLabel, '运行中 · 待手势重建');
 
   // Host audio interruption (phone call, another app taking the audio session).
   mock.fireInterruption(true);
   assert.equal(ctx.suspendCalls, 2);
   assert.equal(engine.diagnostics().phase, 'suspended');
+  assert.equal(engine.backendLabel, '已中断 · 待手势重建');
   assert.equal(engine.diagnostics().silent, true);
   mock.fireInterruption(true);
   assert.equal(ctx.suspendCalls, 2, 'duplicate interrupt is idempotent');
@@ -722,6 +731,7 @@ test('engine degrades cleanly without Web Audio support or when host constructio
   const noAudio = createBridge(null, { webaudio: false });
   const plain = new AudioEngine(noAudio.bridge, MANIFEST);
   assert.equal(plain.available, false);
+  assert.equal(plain.backendLabel, '降级 · 无WebAudio');
   assert.equal(plain.diagnostics().contextState, 'unsupported');
   assert.equal(await plain.unlock(), false);
   plain.onUserGesture();
@@ -766,6 +776,7 @@ test('engine degrades cleanly without Web Audio support or when host constructio
   assert.equal(contained.lastError, '');
   contained.onUserGesture();
   assert.equal(contained.available, false);
+  assert.equal(contained.backendLabel, '降级 · 创建失败');
   assert.match(contained.lastError, /constructor exploded/);
   contained.dispose();
 });
@@ -817,4 +828,176 @@ test('dispose stops all sources, closes the context, unsubscribes and ignores la
   engine.onUserGesture();
   engine.update(makeFrame({ pointerSpeed: 1 }));
   assert.equal(engine.requestCrustVoice({ pool: 'eggshell_crack', intensity: 1, pan: 0.5, timeMs: 10 }), false);
+});
+
+/* ------------------- M4 A1: stale graph rebuild on gesture ------------------- */
+
+interface CycleHarness {
+  bridge: IPlatformBridge;
+  contexts: FakeAudioContext[];
+  listenerCount(): number;
+}
+
+function createCycleBridge(factory: () => FakeAudioContext): CycleHarness {
+  const contexts: FakeAudioContext[] = [];
+  const listeners = new Set<(active: boolean) => void>();
+  const bridge = {
+    capabilities: { webaudio: true },
+    createAudioContext: () => {
+      const ctx = factory();
+      contexts.push(ctx);
+      return ctx;
+    },
+    onAudioInterruption(callback: (active: boolean) => void): () => void {
+      listeners.add(callback);
+      return () => {
+        listeners.delete(callback);
+      };
+    },
+    vibrateShort: () => true,
+  };
+  return {
+    bridge: bridge as unknown as IPlatformBridge,
+    contexts,
+    listenerCount: () => listeners.size,
+  };
+}
+
+test('M4 A1: suspend/background rebuilds exactly once inside the next synchronous gesture, never on show', async () => {
+  const harness = createCycleBridge(() => new FakeAudioContext());
+  const engine = new AudioEngine(harness.bridge, MANIFEST, { seed: 5 });
+
+  // Foreground gesture before any suspension: first build, no rebuild.
+  engine.onUserGesture();
+  await flush();
+  assert.equal(harness.contexts.length, 1, 'first gesture builds the graph once');
+  assert.equal(engine.diagnostics().phase, 'running');
+  engine.onUserGesture();
+  await flush();
+  assert.equal(harness.contexts.length, 1, 'subsequent foreground gestures do not rebuild');
+  assert.equal(harness.contexts[0]!.closeCalls, 0);
+
+  // Background -> foreground: onShow may resume the old context but must not rebuild.
+  engine.setHidden(true);
+  assert.equal(harness.contexts[0]!.suspendCalls, 1);
+  engine.setHidden(false);
+  await flush();
+  assert.equal(harness.contexts.length, 1, 'onShow does not rebuild');
+  assert.equal(harness.contexts[0]!.closeCalls, 0);
+
+  // First gesture after the background cycle closes the stale graph and builds one fresh graph.
+  engine.onUserGesture();
+  await flush();
+  assert.equal(harness.contexts.length, 2, 'gesture rebuilds exactly once');
+  assert.equal(harness.contexts[0]!.closeCalls, 1, 'the stale context is closed');
+  assert.equal(harness.contexts[0]!.state, 'closed');
+  for (const source of harness.contexts[0]!.sources) assert.equal(source.stopped, true, 'stale sources stopped');
+  assert.equal(harness.contexts[1]!.state, 'running', 'fresh graph resumed in the same gesture');
+  assert.equal(engine.diagnostics().nodeCount, 65);
+  assert.equal(engine.diagnostics().phase, 'running');
+  assert.equal(engine.diagnostics().available, true);
+
+  // A second gesture right after the rebuild is a no-op.
+  engine.onUserGesture();
+  await flush();
+  assert.equal(harness.contexts.length, 2, 'second gesture does not rebuild again');
+  assert.equal(harness.contexts[1]!.closeCalls, 0);
+
+  // dispose after foreground use must not rebuild.
+  engine.dispose();
+  assert.equal(harness.contexts.length, 2, 'dispose never rebuilds');
+  assert.equal(harness.contexts[1]!.closeCalls, 1);
+  assert.equal(harness.listenerCount(), 0);
+});
+
+test('M4 A1: host audio interruption marks the graph stale and the next gesture rebuilds once', async () => {
+  const harness = createCycleBridge(() => new FakeAudioContext());
+  let interruptionCallback: ((active: boolean) => void) | null = null;
+  const bridge = harness.bridge as unknown as {
+    onAudioInterruption: (cb: (active: boolean) => void) => () => void;
+  };
+  const originalOnInterruption = bridge.onAudioInterruption.bind(bridge);
+  bridge.onAudioInterruption = (cb) => {
+    interruptionCallback = cb;
+    return originalOnInterruption(cb);
+  };
+  const engine = new AudioEngine(harness.bridge, MANIFEST, { seed: 6 });
+  engine.onUserGesture();
+  await flush();
+  assert.equal(harness.contexts.length, 1);
+  assert.ok(interruptionCallback);
+  interruptionCallback!(true);
+  assert.equal(harness.contexts[0]!.suspendCalls, 1);
+  assert.equal(engine.diagnostics().phase, 'suspended');
+  // Host lies: context reports running afterwards. The stale graph must not
+  // let that host state flip the lifecycle back to running before a gesture.
+  harness.contexts[0]!.state = 'running';
+  engine.update(makeFrame({ pointerSpeed: 0.5 }));
+  assert.equal(engine.diagnostics().unlocked, false);
+  assert.equal(engine.diagnostics().phase, 'suspended');
+  engine.onUserGesture();
+  await flush();
+  assert.equal(harness.contexts.length, 2, 'one rebuild on the gesture after interruption');
+  assert.equal(harness.contexts[0]!.closeCalls, 1);
+  assert.equal(harness.contexts[1]!.state, 'running');
+  assert.equal(engine.diagnostics().phase, 'running');
+  engine.onUserGesture();
+  await flush();
+  assert.equal(harness.contexts.length, 2);
+
+  // A throwing ctx.close() is contained and never blocks the rebuild.
+  const throwingHarness = createCycleBridge(() => new FakeAudioContext());
+  const throwing = new AudioEngine(throwingHarness.bridge, MANIFEST, { seed: 7 });
+  throwing.onUserGesture();
+  await flush();
+  throwingHarness.contexts[0]!.close = () => {
+    throw new Error('close failed on stale host context');
+  };
+  throwing.setHidden(true);
+  throwing.setHidden(false);
+  await flush();
+  throwing.onUserGesture();
+  await flush();
+  assert.equal(throwingHarness.contexts.length, 2, 'rebuild still happens when close throws');
+  assert.equal(throwing.diagnostics().available, true);
+  assert.equal(throwing.diagnostics().nodeCount, 65);
+
+  engine.dispose();
+  throwing.dispose();
+});
+
+test('M4 A1: 50 background/foreground cycles leave only one live graph and leak nothing', async () => {
+  const harness = createCycleBridge(() => new FakeAudioContext());
+  const engine = new AudioEngine(harness.bridge, MANIFEST, { seed: 8 });
+  engine.onUserGesture();
+  await flush();
+  assert.equal(harness.contexts.length, 1);
+
+  for (let cycle = 0; cycle < 50; cycle++) {
+    engine.setHidden(true);
+    engine.setHidden(false);
+    await flush();
+    engine.onUserGesture();
+    await flush();
+  }
+  assert.equal(harness.contexts.length, 1 + 50, 'exactly one fresh context per gesture after a hide');
+  for (let i = 0; i < harness.contexts.length - 1; i++) {
+    const old = harness.contexts[i]!;
+    assert.equal(old.closeCalls, 1, `old context ${i} closed exactly once`);
+    assert.equal(old.state, 'closed');
+    assert.equal(old.sources.length, 19);
+    assert.equal(old.gains.length + old.filters.length + old.panners.length + old.compressors.length + old.sources.length, 65);
+    for (const source of old.sources) assert.equal(source.stopped, true, `old context ${i} sources stopped`);
+  }
+  const live = harness.contexts[harness.contexts.length - 1]!;
+  assert.equal(live.closeCalls, 0);
+  assert.equal(live.state, 'running');
+  assert.equal(live.sources.length, 19, 'only the live graph holds sources');
+  assert.equal(live.gains.length + live.filters.length + live.panners.length + live.compressors.length + live.sources.length, 65);
+  assert.equal(engine.diagnostics().nodeCount, 65);
+  assert.equal(engine.diagnostics().available, true);
+  assert.equal(harness.listenerCount(), 1, 'interruption listener never accumulates');
+  engine.dispose();
+  assert.equal(live.closeCalls, 1);
+  assert.equal(harness.listenerCount(), 0);
 });

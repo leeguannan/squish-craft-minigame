@@ -117,7 +117,7 @@ export const SKU_MANIFEST_LIMITS = Object.freeze({
   dragMin: 0,
   dragMax: 1,
   budgetMinKb: 32,
-  budgetMaxKb: 350,
+  budgetMaxKb: 1536,
   widthRatioMin: 0.2,
   widthRatioMax: 1.5,
   heightRatioMin: 0.2,

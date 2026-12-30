@@ -220,6 +220,15 @@ async function main() {
         canvas: { width: renderer.domElement.width, height: renderer.domElement.height,
           cssWidth: renderer.domElement.clientWidth, cssHeight: renderer.domElement.clientHeight },
         domOverlay: document.body.innerText,
+        debugCards: (() => {
+          const top = document.querySelector('.hud__top');
+          if (!top) return null;
+          const brand = top.querySelector('.brand');
+          const telemetry = top.querySelector('.telemetry');
+          const rect = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { top: r.top, right: r.right, bottom: r.bottom, left: r.left, width: r.width, height: r.height }; };
+          const box = rect(top);
+          return box ? { ...box, viewportWidth: innerWidth, viewportHeight: innerHeight, brand: rect(brand), telemetry: rect(telemetry) } : null;
+        })(),
         bootErrorHidden: document.getElementById('boot-error')?.hidden ?? null,
         webgl2: renderer.capabilities.isWebGL2,
         userAgent: navigator.userAgent,
@@ -230,11 +239,15 @@ async function main() {
     const recordShot = async (name, state) => {
       const field = (label) => state.domOverlay?.match(new RegExp(`(?:^|\\n)${label}\\n([^\\n]+)`))?.[1]?.trim() ?? null;
       screenshotTelemetry[name] = {
-        hud: { fps: field('FPS'), frameMs: field('FRAME'), drawCalls: field('DRAW CALLS'), shell: field('SHELL') },
+        hud: { fps: field('FPS'), frameMs: field('FRAME'), drawCalls: field('DRAW CALLS'), shell: field('SHELL'), audio: field('AUDIO'), render: field('RENDER') },
         metrics: {
           fps: state.metrics.fps, frameMsAvg: state.metrics.frameMsAvg, frameCount: state.metrics.frameCount,
           shardsDetached: state.metrics.shardsDetached, shardsTotal: state.metrics.shardsTotal,
           tier: state.metrics.qualityTier, activePointers: state.metrics.activePointers,
+          audioBackend: state.metrics.audioBackend, effectiveRenderDpr: state.metrics.effectiveRenderDpr,
+          frameTimeP50Ms: state.metrics.frameTimeP50Ms, frameTimeP95Ms: state.metrics.frameTimeP95Ms,
+          adaptiveRenderScale: state.metrics.adaptiveRenderScale, renderScale: state.metrics.renderScale,
+          drawingBufferWidth: state.metrics.drawingBufferWidth, drawingBufferHeight: state.metrics.drawingBufferHeight,
         },
       };
     };
@@ -454,6 +467,10 @@ async function main() {
       shardsTotal: g.metrics.shardsTotal, shardsDetached: g.metrics.shardsDetached,
       activePointers: g.metrics.activePointers, lastGesture: g.metrics.lastGesture,
       gestureValue: g.metrics.gestureValue, drawCalls: g.metrics.drawCalls,
+      audioBackend: g.metrics.audioBackend, effectiveRenderDpr: g.metrics.effectiveRenderDpr,
+      frameTimeP50Ms: g.metrics.frameTimeP50Ms, frameTimeP95Ms: g.metrics.frameTimeP95Ms,
+      adaptiveRenderScale: g.metrics.adaptiveRenderScale, renderScale: g.metrics.renderScale,
+      drawingBufferWidth: g.metrics.drawingBufferWidth, drawingBufferHeight: g.metrics.drawingBufferHeight,
     };})())`;
     const m3State = async () => JSON.parse(await evaluate(m3Expression));
     const m3 = { screenshots: {}, steps: {} };
@@ -578,6 +595,92 @@ async function main() {
       audioContextRunningAfterGesture: m3.steps.softPinch?.audio?.contextState === 'running'
         && m3.steps.mixSwitch?.audio?.contextState === 'running'
         && m3.steps.mixSwitch?.audio?.unlocked === true,
+    };
+    // M4: opt-in stage-2 adaptive render-scale regression. Default product builds keep it off;
+    // this pageload explicitly enables the configuration switch (`?adaptiveDpr=1`) and samples
+    // the downward-only ladder while the software renderer is genuinely slow.
+    const adaptiveProbe = { enabled: null, samples: [], observed: { s085: false, s07: false, medium: false } };
+    await send('Page.navigate', { url: `http://127.0.0.1:${address.port}/?clean=1&adaptiveDpr=1` });
+    await sleep(500);
+    let adaptiveReady = false;
+    for (let attempt = 0; attempt < 80; attempt++) {
+      try {
+        adaptiveReady = await evaluate('Boolean(window.__squishGame && window.__squishGame.isRunning)');
+        if (adaptiveReady) break;
+      } catch { /* navigation in flight */ }
+      await sleep(100);
+    }
+    await grantUserActivation();
+    if (adaptiveReady) {
+      const adaptiveStartedAt = Date.now();
+      let saw085 = false;
+      let saw07 = false;
+      let sawMedium = false;
+      for (let i = 0; i < 24; i++) {
+        let probeState = null;
+        try {
+          probeState = JSON.parse(await evaluate(`(()=>{const g=window.__squishGame; const m=g.metrics; return JSON.stringify({tier:m.qualityTier, adaptive:m.adaptiveRenderScale, renderScale:m.renderScale, dpr:m.effectiveRenderDpr, buffer:[m.drawingBufferWidth,m.drawingBufferHeight], drawCalls:m.drawCalls, fps:m.fps, frameP50:m.frameTimeP50Ms, frameP95:m.frameTimeP95Ms, audioBackend:m.audioBackend});})()`));
+        } catch { /* context swap */ }
+        if (probeState) {
+          adaptiveProbe.enabled = probeState.adaptive;
+          adaptiveProbe.samples.push({ tMs: Date.now() - adaptiveStartedAt, ...probeState });
+          if (probeState.renderScale === 0.85) saw085 = true;
+          if (probeState.renderScale === 0.7) saw07 = true;
+          if (probeState.tier === 'medium') sawMedium = true;
+        }
+        if (sawMedium) break;
+        await sleep(700);
+      }
+      adaptiveProbe.observed = { s085: saw085, s07: saw07, medium: sawMedium };
+    }
+    const adaptiveScaleSeq = adaptiveProbe.samples.map((sample) => sample.renderScale).filter((value, index, list) => index === 0 || value !== list[index - 1]);
+    const adaptiveNonIncreasing = adaptiveScaleSeq.every((value, index) => index === 0 || value <= adaptiveScaleSeq[index - 1]);
+    const adaptiveDrawCallsOk = adaptiveProbe.samples.every((sample) => sample.drawCalls <= 16);
+    const finalAdaptiveSample = adaptiveProbe.samples[adaptiveProbe.samples.length - 1] ?? null;
+    // At the 0.7 floor either the software renderer recovers and the high tier stays
+    // permanently at 0.7 (never climbing back), or — if still slow — the last resort
+    // high→medium tier downgrade happens. Both satisfy the priority order.
+    const floorSamples = adaptiveProbe.samples.filter((sample) => sample.renderScale === 0.7);
+    const adaptiveRecoveredAtFloor = adaptiveProbe.observed.medium === true
+      || (finalAdaptiveSample !== null && finalAdaptiveSample.tier === 'high'
+        && finalAdaptiveSample.renderScale === 0.7 && floorSamples.length >= 3);
+    const m4Checks = {
+      metricsExposeDprBufferAndPercentiles: before.metrics.adaptiveRenderScale === false
+        && before.metrics.renderScale === 1
+        && before.metrics.effectiveRenderDpr === before.metrics.pixelRatio
+        && before.metrics.effectiveRenderDpr <= 1.5 + 1e-6
+        && before.metrics.drawingBufferWidth === before.gl.drawingBufferSize[0]
+        && before.metrics.drawingBufferHeight === before.gl.drawingBufferSize[1]
+        && m3.steps.softPinch?.frameTimeP50Ms > 0
+        && m3.steps.softPinch?.frameTimeP95Ms >= m3.steps.softPinch?.frameTimeP50Ms
+        && m3.steps.softPinch?.adaptiveRenderScale === false
+        && m3.steps.softPinch?.renderScale === 1
+        && m3.steps.softPinch?.effectiveRenderDpr > 0
+        && m3.steps.softPinch?.effectiveRenderDpr <= 1.5 + 1e-6,
+      audioBackendTracksEngine: before.metrics.audioBackend !== '未启用'
+        && m3.steps.softPinch?.audioBackend?.startsWith('运行中') === true
+        && m3.steps.afterReload?.audioBackend !== '未启用',
+      // The canvas-native header spans CSS y=10..46. QA cards must sit below it
+      // (not merely be transparent) and still fit inside the viewport.
+      debugCardsClearCanvasHeader: before.debugCards !== null
+        && before.debugCards.top >= 50
+        && before.debugCards.bottom <= before.debugCards.viewportHeight
+        && before.debugCards.brand !== null
+        && before.debugCards.telemetry !== null
+        && before.debugCards.brand.top >= 50
+        && before.debugCards.telemetry.top >= 50,
+      hudShowsAudioAndRenderTelemetry: /(?:^|\n)AUDIO\n/.test(afterReset.domOverlay)
+        && /(?:^|\n)RENDER\n/.test(afterReset.domOverlay)
+        && /p50\s+\d/.test(afterReset.domOverlay),
+      adaptiveRenderScaleOptInLadder: adaptiveProbe.enabled === true
+        && adaptiveProbe.samples.length > 0
+        && adaptiveProbe.samples.every((sample) => sample.adaptive === true)
+        && adaptiveProbe.observed.s085 && adaptiveProbe.observed.s07
+        && adaptiveNonIncreasing
+        && adaptiveScaleSeq.indexOf(0.85) < adaptiveScaleSeq.indexOf(0.7)
+        && adaptiveProbe.samples.every((sample) => sample.dpr > 0 && sample.dpr <= 1.5 + 1e-6)
+        && adaptiveDrawCallsOk
+        && adaptiveRecoveredAtFloor,
     };
     let recording = null;
     if (process.env.MEASURE_RECORD === '1') {
@@ -752,6 +855,7 @@ async function main() {
       previewScreenshotSkipsColdStart: previewWarmedUp,
       pressureScreenshotsUseLiveGestures: gestureScreenshotsReal,
       ...m3Checks,
+      ...m4Checks,
     };
     report = {
       ok: Object.values(checks).every(Boolean),
@@ -781,6 +885,7 @@ async function main() {
       recording,
       screenshotTelemetry,
       m3,
+      m4: { metrics: { qualityTier: before.metrics.qualityTier, effectiveRenderDpr: before.metrics.effectiveRenderDpr, drawingBuffer:[before.metrics.drawingBufferWidth, before.metrics.drawingBufferHeight], audioBackend: before.metrics.audioBackend, adaptiveRenderScale: before.metrics.adaptiveRenderScale }, debugCards: before.debugCards, adaptiveProbe, adaptiveRecoveredAtFloor },
       domOverlay: afterPinchMove.domOverlay,
       resetDomOverlay: afterReset.domOverlay,
     };

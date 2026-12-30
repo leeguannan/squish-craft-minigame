@@ -34,6 +34,9 @@ export interface RuntimeMetrics {
   fps: number;
   frameMsAvg: number;
   frameMsMax: number;
+  /** Frame-interval p50 / p95 over the latest FPS statistics window (ms). */
+  frameTimeP50Ms: number;
+  frameTimeP95Ms: number;
   frameCount: number;
   drawCalls: number;
   triangles: number;
@@ -42,6 +45,12 @@ export interface RuntimeMetrics {
   pixelRatio: number;
   drawingBufferWidth: number;
   drawingBufferHeight: number;
+  /** Render DPR actually applied to the canvas after tier cap, scale and floor. */
+  effectiveRenderDpr: number;
+  /** Adaptive render-scale multiplier currently active (1 when the knob is off). */
+  renderScale: number;
+  /** Whether the opt-in stage-2 adaptive render-scale loop is enabled. */
+  adaptiveRenderScale: boolean;
   activePointers: number;
   lastGesture: string;
   gesturePhase: string;
@@ -83,6 +92,8 @@ export function createRuntimeMetrics(
     fps: 0,
     frameMsAvg: 0,
     frameMsMax: 0,
+    frameTimeP50Ms: 0,
+    frameTimeP95Ms: 0,
     frameCount: 0,
     drawCalls: 0,
     triangles: 0,
@@ -91,6 +102,9 @@ export function createRuntimeMetrics(
     pixelRatio: 1,
     drawingBufferWidth: 0,
     drawingBufferHeight: 0,
+    effectiveRenderDpr: 1,
+    renderScale: 1,
+    adaptiveRenderScale: false,
     activePointers: 0,
     lastGesture: GESTURE_LABELS[0]!,
     gesturePhase: 'idle',
@@ -117,4 +131,32 @@ export function createRuntimeMetrics(
     resetCount: 0,
     lastResetAtStep: 0,
   };
+}
+
+/**
+ * In-place insertion sort of the first `count` samples. The frame loop keeps
+ * one preallocated Float32Array and calls this only when an FPS window closes,
+ * so neither per-frame sampling nor percentile extraction allocates.
+ */
+export function sortFrameTimePrefix(frameTimes: Float32Array, count: number): void {
+  const n = Math.max(0, Math.min(frameTimes.length, Math.floor(count)));
+  for (let i = 1; i < n; i++) {
+    const value = frameTimes[i]!;
+    let j = i - 1;
+    while (j >= 0 && frameTimes[j]! > value) {
+      frameTimes[j + 1] = frameTimes[j]!;
+      j--;
+    }
+    frameTimes[j + 1] = value;
+  }
+}
+
+/** Nearest-rank percentile over an ascending prefix; returns 0 for no samples. */
+export function percentileOfSortedPrefix(sorted: Float32Array, count: number, percentile: number): number {
+  const n = Math.max(0, Math.min(sorted.length, Math.floor(count)));
+  if (n <= 0) return 0;
+  const p = Number.isFinite(percentile) ? Math.min(1, Math.max(0, percentile)) : 0;
+  const rank = Math.min(n - 1, Math.max(0, Math.ceil(p * n) - 1));
+  const value = sorted[rank];
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
 }

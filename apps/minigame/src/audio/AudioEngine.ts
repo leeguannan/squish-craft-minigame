@@ -279,6 +279,13 @@ export class AudioEngine implements AudioSynthContract {
     crush: 0,
   };
   private graph: GraphHandles | null = null;
+  /**
+   * Lifecycle-owned staleness flag. Host audio contexts (especially iOS and
+   * WeChat after an interruption or background cycle) can keep reporting a
+   * stale state, so rebuild decisions trust only this flag. It is set on hide,
+   * interruption and suspend, and cleared only when the graph is closed.
+   */
+  private graphStale = false;
   private readonly seed: number;
   private disposed = false;
   private hapticsEnabled = true;
@@ -292,12 +299,16 @@ export class AudioEngine implements AudioSynthContract {
   private readonly onContextStateChange = (): void => {
     const ctx = this.graph?.ctx;
     if (!ctx) return;
+    if (this.graphStale) return;
     const running = ctx.state === 'running';
     this.lifecycle.markRunning(running);
   };
 
   private readonly onAudioInterruption = (active: boolean): void => {
     if (this.disposed) return;
+    // Trust the lifecycle event, not the host context's possibly-stale state:
+    // the graph will be rebuilt inside the next synchronous user gesture.
+    if (active) this.graphStale = true;
     const action = this.lifecycle.setInterrupted(active);
     if (action === 'suspend') this.suspendForLifecycle();
     else if (action === 'resume') void this.tryResumeFromLifecycle();
@@ -345,8 +356,14 @@ export class AudioEngine implements AudioSynthContract {
   }
 
   /** Build the lazy audio graph on demand; safe to call repeatedly. */
-  private ensureGraph(): boolean {
+  private ensureGraph(allowStaleRebuild = false): boolean {
     if (this.disposed) return false;
+    if (this.graph && this.graphStale) {
+      // Rebuilding is only allowed from onUserGesture()'s synchronous call
+      // stack, never from visibility callbacks or delayed host events.
+      if (!allowStaleRebuild) return false;
+      this.closeGraph();
+    }
     if (this.graph) return true;
     if (!this.bridge.capabilities.webaudio) return false;
     try {
@@ -370,16 +387,46 @@ export class AudioEngine implements AudioSynthContract {
     return this.graph !== null;
   }
 
+  /**
+   * Human-readable backend state derived only from the engine's own
+   * lifecycle, graph and error records (never samples the hot path). Used by
+   * RuntimeMetrics.audioBackend so telemetry reflects the real engine state
+   * from construction through unlock, mute, background and degradation.
+   */
+  get backendLabel(): string {
+    if (this.disposed) return '已释放';
+    if (!this.bridge.capabilities.webaudio) return '降级 · 无WebAudio';
+    if (this.graph === null) {
+      return this.lastErrorText.length > 0 ? '降级 · 创建失败' : '待解锁';
+    }
+    if (this.lifecycle.isHidden) return '后台暂停';
+    if (this.lifecycle.isInterrupted) return '已中断 · 待手势重建';
+    if (this.lifecycle.phase === 'suspended') {
+      return this.graphStale ? '已暂停 · 待手势重建' : '已暂停';
+    }
+    if (this.lifecycle.phase === 'locked') return '待解锁';
+    if (this.graphStale) return '运行中 · 待手势重建';
+    return this.lifecycle.isMuted ? '运行中 · 静音' : '运行中';
+  }
+
   /* ------------------------------- lifecycle ------------------------------ */
 
   /** Must be called synchronously from the first pointer-down / touch-start. */
   onUserGesture(): void {
     if (this.disposed) return;
+    const staleBeforeGesture = this.graph !== null && this.graphStale;
     // Build + resume synchronously inside the gesture call stack (iOS / WeChat requirement).
-    this.ensureGraph();
+    this.ensureGraph(true);
     const action = this.lifecycle.onUserGesture();
     if (!this.graph) {
-      if (action !== 'none') this.lifecycle.markRunning(false);
+      if (action !== 'none' || staleBeforeGesture) this.lifecycle.markRunning(false);
+      return;
+    }
+    if (staleBeforeGesture) {
+      // The rebuilt context is fresh; resume it inside this same gesture turn
+      // even if the old lifecycle record was still marked running.
+      this.lifecycle.markRunning(false);
+      void this.tryResumeFromLifecycle();
       return;
     }
     if (action === 'none') return;
@@ -400,6 +447,7 @@ export class AudioEngine implements AudioSynthContract {
   /** App foreground/background. Hidden suspends; shown attempts a host resume. */
   setHidden(hidden: boolean): void {
     if (this.disposed) return;
+    if (hidden) this.graphStale = true;
     const action = this.lifecycle.setHidden(hidden);
     if (action === 'suspend') this.suspendForLifecycle();
     else if (action === 'resume') void this.tryResumeFromLifecycle();
@@ -433,8 +481,10 @@ export class AudioEngine implements AudioSynthContract {
     try {
       const ctx = graph.ctx;
       // Pick up a host-side state change even when onstatechange is unavailable.
-      if (ctx.state === 'running') this.lifecycle.markRunning(true);
-      else if (ctx.state === 'suspended' || ctx.state === 'interrupted') this.lifecycle.markRunning(false);
+      if (!this.graphStale) {
+        if (ctx.state === 'running') this.lifecycle.markRunning(true);
+        else if (ctx.state === 'suspended' || ctx.state === 'interrupted') this.lifecycle.markRunning(false);
+      }
       const now = ctx.currentTime;
       this.applyBag(graph, plan, scratch.stillMs, now);
       this.applyCore(graph, plan, now);
@@ -559,6 +609,7 @@ export class AudioEngine implements AudioSynthContract {
   private closeGraph(): void {
     const graph = this.graph;
     this.graph = null;
+    this.graphStale = false;
     if (!graph) return;
     try {
       graph.ctx.onstatechange = null;
@@ -879,6 +930,7 @@ export class AudioEngine implements AudioSynthContract {
   }
 
   private suspendForLifecycle(): void {
+    this.graphStale = true;
     const ctx = this.graph?.ctx;
     if (!ctx) return;
     this.applyMasterTarget();

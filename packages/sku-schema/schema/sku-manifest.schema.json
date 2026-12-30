@@ -161,7 +161,7 @@
         "mastered": { "type": "string", "minLength": 1, "maxLength": 48 }
       }
     },
-    "bundleBudgetKb": { "type": "integer", "minimum": 32, "maximum": 350 }
+    "bundleBudgetKb": { "type": "integer", "minimum": 32, "maximum": 1536 }
   },
   "allOf": [
     {

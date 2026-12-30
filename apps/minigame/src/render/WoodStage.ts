@@ -177,7 +177,9 @@ export class StageRenderer {
   applySize(cssWidth: number, cssHeight: number, pixelRatio: number): void {
     const width = Math.max(1, cssWidth);
     const height = Math.max(1, cssHeight);
-    const ratio = Math.min(1.5, Math.max(1, pixelRatio));
+    // Allow the opt-in adaptive render-scale loop below 1× device pixel ratio
+    // (floor 0.5), while keeping the M1/M2 upper cap at 1.5× unchanged.
+    const ratio = Math.min(1.5, Math.max(0.5, Number.isFinite(pixelRatio) ? pixelRatio : 1));
     this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(width, height, false);
     this.stage.resize(this.renderer.domElement.width, this.renderer.domElement.height);
