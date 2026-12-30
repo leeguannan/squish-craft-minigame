@@ -9,6 +9,10 @@ export interface SkuCatalogItemMetadata {
   readonly category: string;
   readonly entry: string;
   readonly placement: SkuPlacement;
+  /** Optional display name duplicated in catalog so locked cards render before download. */
+  readonly name?: string;
+  /** Optional tier hint used only for pre-download labels; gameplay trusts the manifest. */
+  readonly monetizationTier?: string;
 }
 
 export interface SkuCatalogMetadata {

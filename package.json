@@ -11,7 +11,7 @@
     "dev": "vite --port=3000 --host=0.0.0.0",
     "dev:game": "TARGET_PLATFORM=web vite --config apps/minigame/vite.config.ts",
     "build": "vite build",
-    "build:game": "node scripts/build-game.mjs web && node scripts/build-game.mjs wx",
+    "build:game": "node scripts/build-game.mjs web && node scripts/build-game.mjs wx && node scripts/build-game.mjs tt && node scripts/build-game.mjs harmony && node scripts/build-game.mjs xiaomi",
     "build:web": "TARGET_PLATFORM=web node scripts/build-game.mjs",
     "build:wx": "TARGET_PLATFORM=wx node scripts/build-game.mjs",
     "measure:web": "node scripts/measure-web.mjs",
@@ -22,7 +22,10 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "typecheck:game": "node scripts/typecheck-game.mjs",
-    "test": "node scripts/run-tests.mjs"
+    "test": "node scripts/run-tests.mjs",
+    "build:tt": "TARGET_PLATFORM=tt node scripts/build-game.mjs",
+    "build:harmony": "TARGET_PLATFORM=harmony node scripts/build-game.mjs",
+    "build:xiaomi": "TARGET_PLATFORM=xiaomi node scripts/build-game.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

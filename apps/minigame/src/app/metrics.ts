@@ -28,7 +28,7 @@ export const GESTURE_PINCH_CANCEL = 8;
  */
 export interface RuntimeMetrics {
   readonly target: PlatformTarget;
-  readonly skuId: string;
+  skuId: string;
   readonly renderer: string;
   readonly maxTextureSize: number;
   fps: number;

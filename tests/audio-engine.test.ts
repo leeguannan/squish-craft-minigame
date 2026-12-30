@@ -760,6 +760,11 @@ test('engine degrades cleanly without Web Audio support or when host constructio
     vibrateShort: () => false,
   } as unknown as IPlatformBridge;
   const contained = new AudioEngine(raising, MANIFEST);
+  // Graph construction is lazy (avoids pre-gesture AudioContext warnings); the
+  // throwing factory is first exercised on the unlocking gesture and contained.
+  assert.equal(contained.available, false);
+  assert.equal(contained.lastError, '');
+  contained.onUserGesture();
   assert.equal(contained.available, false);
   assert.match(contained.lastError, /constructor exploded/);
   contained.dispose();

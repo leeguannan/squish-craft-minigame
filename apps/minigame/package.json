@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@squish-craft/audio-synth": "0.1.0",
+    "@squish-craft/game-state": "0.1.0",
     "@squish-craft/physics-core": "0.1.0",
     "@squish-craft/platform-adapters": "0.1.0",
     "@squish-craft/sku-schema": "0.1.0",

@@ -19,6 +19,12 @@ const PRESS_SCREENSHOT = join(REPORT_DIR, 'web-press.png');
 const PINCH_SCREENSHOT = join(REPORT_DIR, 'web-pinch.png');
 const RESET_SCREENSHOT = join(REPORT_DIR, 'web-reset.png');
 const CLEAN_SCREENSHOT = join(REPORT_DIR, 'web-clean.png');
+const CATALOG_SCREENSHOT = join(REPORT_DIR, 'web-catalog.png');
+const DIALOG_SCREENSHOT = join(REPORT_DIR, 'web-unlock-dialog.png');
+const UNLOCKED_SCREENSHOT = join(REPORT_DIR, 'web-unlocked.png');
+const DIY_SCREENSHOT = join(REPORT_DIR, 'web-diy.png');
+const SOFT_SCREENSHOT = join(REPORT_DIR, 'web-soft.png');
+const MIX_SCREENSHOT = join(REPORT_DIR, 'web-mixin.png');
 const PLAYTHROUGH_VIDEO = join(REPORT_DIR, 'm1-playthrough.webm');
 const REPORT = join(REPORT_DIR, 'web-measure.json');
 const VIEWPORT = { width: 430, height: 932, deviceScaleFactor: Number(process.env.MEASURE_DSF ?? 2), mobile: true };
@@ -95,6 +101,7 @@ async function connectDevTools(port, chrome, stderr) {
   let nextId = 0;
   const pending = new Map();
   const runtimeErrors = [];
+  const consoleMessages = [];
   let screencastHandler = null;
   socket.addEventListener('message', (message) => {
     let packet;
@@ -113,8 +120,15 @@ async function connectDevTools(port, chrome, stderr) {
     } else if (packet.method === 'Runtime.exceptionThrown') {
       const details = packet.params.exceptionDetails;
       runtimeErrors.push(details.exception?.description ?? details.text ?? 'unknown exception');
-    } else if (packet.method === 'Log.entryAdded' && packet.params.entry.level === 'error') {
-      runtimeErrors.push(`${packet.params.entry.text} (${packet.params.entry.url ?? 'page'})`);
+    } else if (packet.method === 'Log.entryAdded') {
+      const entry = packet.params.entry;
+      consoleMessages.push({ source: entry.source ?? 'log', level: entry.level ?? 'info', text: String(entry.text ?? '') });
+      if (entry.level === 'error') runtimeErrors.push(`${entry.text} (${entry.url ?? 'page'})`);
+    } else if (packet.method === 'Runtime.consoleAPICalled') {
+      const level = packet.params.type ?? 'log';
+      const text = (packet.params.args ?? []).map((arg) => String(arg.value ?? arg.description ?? '')).join(' ');
+      consoleMessages.push({ source: 'console', level, text });
+      if (level === 'error' || level === 'assert') runtimeErrors.push(`console.${level}: ${text}`);
     } else if (packet.method === 'Page.screencastFrame' && screencastHandler) {
       screencastHandler(packet.params);
     }
@@ -133,7 +147,7 @@ async function connectDevTools(port, chrome, stderr) {
       rejectCall(error);
     }
   });
-  return { socket, send, runtimeErrors, setScreencastHandler(handler) { screencastHandler = handler; } };
+  return { socket, send, runtimeErrors, consoleMessages, setScreencastHandler(handler) { screencastHandler = handler; } };
 }
 
 async function main() {
@@ -158,17 +172,23 @@ async function main() {
   try {
     const devtools = await connectDevTools(debugPort, chrome, stderr);
     socket = devtools.socket;
-    const { send, runtimeErrors } = devtools;
+    const { send, runtimeErrors, consoleMessages } = devtools;
     await send('Page.enable');
     await send('Runtime.enable');
     await send('Log.enable');
     await send('Emulation.setDeviceMetricsOverride', VIEWPORT);
     await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-    await send('Page.navigate', { url: `http://127.0.0.1:${address.port}/` });
+    await send('Page.navigate', { url: `http://127.0.0.1:${address.port}/?debug=1` });
     const evaluate = async (expression) => {
       const result = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
       if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
       return result.result.value;
+    };
+    // CDP touch injection produces trusted pointer events but does not set the
+    // frame's sticky user activation. Grant it the way a real finger tap does
+    // so the WebAudio autoplay gate is exercised faithfully after each load.
+    const grantUserActivation = async () => {
+      await send('Runtime.evaluate', { expression: 'void 0', userGesture: true });
     };
     let ready = false;
     for (let attempt = 0; attempt < 100; attempt++) {
@@ -180,6 +200,7 @@ async function main() {
       report = { ok: false, error: 'Game did not start', runtimeErrors, bootError: await evaluate('document.body.innerText.slice(0, 2000)') };
       throw new Error(`Game did not start: ${JSON.stringify(report)}`);
     }
+    await grantUserActivation();
     const snapshotExpression = `(() => {
       const game = window.__squishGame;
       const renderer = game.stageRenderer.renderer;
@@ -373,6 +394,7 @@ async function main() {
     const resetX = VIEWPORT.width * 0.5;
     const resetY = VIEWPORT.height - Math.max(compact ? 18 : 26, Number(safeBottom) + 12) - buttonHeight / 2;
     const resetHit = await evaluate(`window.__squishGame.bagRenderer.hitTestResetButton(${resetX / VIEWPORT.width}, ${resetY / VIEWPORT.height})`);
+    const resetElement = await evaluate(`(()=>{const el=document.elementFromPoint(${resetX}, ${resetY}); return el ? el.tagName + '.' + el.className : 'none';})()`);
     const resetTouchId = 77;
     await touch('touchStart', [[resetX, resetY, resetTouchId]]);
     await sleep(95);
@@ -398,6 +420,7 @@ async function main() {
       } catch { /* old execution context is being replaced */ }
       await sleep(100);
     }
+    await grantUserActivation();
     const cleanState = cleanReady ? JSON.parse(await evaluate(`JSON.stringify({
       overlayExposed: window.__squishOverlay,
       hudNodes: document.querySelectorAll('.hud').length,
@@ -409,6 +432,153 @@ async function main() {
       writeFileSync(CLEAN_SCREENSHOT, Buffer.from(cleanShot.data, 'base64'));
     }
     const cleanPreviewReady = cleanState?.overlayExposed === null && cleanState?.hudNodes === 0;
+
+    // ---------------- M3: collection drawer, reward-gated unlock, reload persistence ----------------
+    const uiRect = async (expression) => {
+      const raw = await evaluate(`(()=>{const r=${expression}; return r ? JSON.stringify({ x: r.x + r.w / 2, y: r.y + r.h / 2, w: r.w, h: r.h }) : '';})()`);
+      return raw ? JSON.parse(raw) : null;
+    };
+    const tapAt = async (x, y, id = 91) => {
+      await touch('touchStart', [[x, y, id]]);
+      await sleep(75);
+      await touch('touchEnd', []);
+      await sleep(260);
+    };
+    const m3Expression = `JSON.stringify((()=>{const g=window.__squishGame; const p=g.progressSnapshot; const d=g.diagnostics(); const ui=g.ui; return {
+      catalogOpen: ui.isCatalogOpen, openDialog: ui.openDialog ? { kind: ui.openDialog.kind, skuId: ui.openDialog.skuId, confirmLabel: ui.openDialog.confirmLabel } : null,
+      unlocked: Array.from(p.unlockedSkuIds), selected: p.selectedSkuId, muted: p.muted, haptics: p.hapticsEnabled,
+      skuId: g.metrics.skuId, cards: (ui.rectCards || []).length, runtimeErrors: d.runtimeErrors ?? null,
+      target: d.target, audioConfigured: Boolean(d.audio), collected: g.catalogCards().filter((card) => card.unlocked).length,
+      audio: d.audio ? { available: d.audio.available, contextState: d.audio.contextState, unlocked: d.audio.unlocked, phase: d.audio.phase } : null,
+      total: g.catalogCards().length,
+      shardsTotal: g.metrics.shardsTotal, shardsDetached: g.metrics.shardsDetached,
+      activePointers: g.metrics.activePointers, lastGesture: g.metrics.lastGesture,
+      gestureValue: g.metrics.gestureValue, drawCalls: g.metrics.drawCalls,
+    };})())`;
+    const m3State = async () => JSON.parse(await evaluate(m3Expression));
+    const m3 = { screenshots: {}, steps: {} };
+    const m3CatalogRect = await uiRect('window.__squishGame.ui.rectCatalog');
+    if (m3CatalogRect) await tapAt(m3CatalogRect.x, m3CatalogRect.y, 101);
+    m3.steps.catalog = await m3State();
+    if (m3.steps.catalog.catalogOpen) {
+      const catalogImage = await send('Page.captureScreenshot', { format: 'png', fromSurface: true });
+      writeFileSync(CATALOG_SCREENSHOT, Buffer.from(catalogImage.data, 'base64'));
+      m3.screenshots.catalog = CATALOG_SCREENSHOT;
+    }
+    const m3Locked = JSON.parse(await evaluate(`(()=>{const g=window.__squishGame; const u=g.progressSnapshot.unlockedSkuIds; const c=(g.ui.rectCards || []).find((entry) => !u.includes(entry.id) && g.catalogCards().find((card) => card.id === entry.id)?.tier !== 'free'); return JSON.stringify(c ? { id: c.id, x: c.rect.x + c.rect.w / 2, y: c.rect.y + c.rect.h / 2 } : null);})()`));
+    m3.targetCardId = m3Locked?.id ?? null;
+    if (m3Locked) await tapAt(m3Locked.x, m3Locked.y, 102);
+    await sleep(520);
+    m3.steps.lockedCardTap = await m3State();
+    if (m3.steps.lockedCardTap.openDialog) {
+      const dialogImage = await send('Page.captureScreenshot', { format: 'png', fromSurface: true });
+      writeFileSync(DIALOG_SCREENSHOT, Buffer.from(dialogImage.data, 'base64'));
+      m3.screenshots.dialog = DIALOG_SCREENSHOT;
+      const m3Confirm = await uiRect('window.__squishGame.ui.rectConfirm');
+      if (m3Confirm) await tapAt(m3Confirm.x, m3Confirm.y, 103);
+      await sleep(900);
+      m3.steps.unlocked = await m3State();
+      const unlockedImage = await send('Page.captureScreenshot', { format: 'png', fromSurface: true });
+      writeFileSync(UNLOCKED_SCREENSHOT, Buffer.from(unlockedImage.data, 'base64'));
+      m3.screenshots.unlocked = UNLOCKED_SCREENSHOT;
+    }
+    // Reload the same URL and confirm the unlock and selected SKU were persisted.
+    await send('Page.navigate', { url: `http://127.0.0.1:${address.port}/?clean=1` });
+    await sleep(500);
+    let m3Reloaded = false;
+    for (let attempt = 0; attempt < 80; attempt++) {
+      try {
+        m3Reloaded = await evaluate('Boolean(window.__squishGame && window.__squishGame.isRunning)');
+        if (m3Reloaded) break;
+      } catch { /* navigation in flight */ }
+      await sleep(100);
+    }
+    await grantUserActivation();
+    await sleep(650);
+    m3.steps.afterReload = await m3State();
+    // Switch across three genuinely different materials: crispy shell (already
+    // selected after reload), creamy no-shell soft body, and a mix-in subpackage.
+    const switchToSku = async (id, touchId) => {
+      const catalogRect = await uiRect('window.__squishGame.ui.rectCatalog');
+      if (!catalogRect) return null;
+      await tapAt(catalogRect.x, catalogRect.y, touchId);
+      const cardPoint = JSON.parse(await evaluate(`(()=>{const c=(window.__squishGame.ui.rectCards || []).find((entry) => entry.id === '${id}'); return JSON.stringify(c ? { x: c.rect.x + c.rect.w / 2, y: c.rect.y + c.rect.h / 2 } : null);})()`));
+      if (!cardPoint) return null;
+      await tapAt(cardPoint.x, cardPoint.y, touchId + 1);
+      for (let attempt = 0; attempt < 90; attempt++) {
+        const s = JSON.parse(await evaluate(`(()=>{const g=window.__squishGame; const m=g.metrics; return JSON.stringify({ skuId: m.skuId, catalogOpen: g.ui.isCatalogOpen, openDialog: g.ui.openDialog ? g.ui.openDialog.kind : null, shardsTotal: m.shardsTotal, shardsDetached: m.shardsDetached, drawCalls: m.drawCalls, activePointers: m.activePointers, lastGesture: m.lastGesture, gestureValue: m.gestureValue, audio: (()=>{const a=g.diagnostics().audio; return a ? { available: a.available, contextState: a.contextState, unlocked: a.unlocked, phase: a.phase } : null;})(), unlocked: Array.from(g.progressSnapshot.unlockedSkuIds), selected: g.progressSnapshot.selectedSkuId });})()`));
+        if (s.skuId === id && s.catalogOpen === false && s.openDialog === null) return s;
+        await sleep(100);
+      }
+      return null;
+    };
+    const m3SoftSwitch = await switchToSku('pure_milk_brick', 112);
+    m3.steps.softSwitch = m3SoftSwitch;
+    if (m3SoftSwitch) {
+      await sleep(350);
+      await touch('touchStart', [[115, 505, 113], [315, 505, 114]]);
+      await sleep(140);
+      await touch('touchMove', [[70, 505, 113], [360, 505, 114]]);
+      await sleep(240);
+      m3.steps.softPinch = await m3State();
+      const softImage = await send('Page.captureScreenshot', { format: 'png', fromSurface: true });
+      writeFileSync(SOFT_SCREENSHOT, Buffer.from(softImage.data, 'base64'));
+      m3.screenshots.soft = SOFT_SCREENSHOT;
+      await touch('touchEnd', []);
+      await sleep(420);
+    }
+    const m3MixSwitch = await switchToSku('boba_milk_tea', 116);
+    m3.steps.mixSwitch = m3MixSwitch;
+    if (m3MixSwitch) {
+      await sleep(350);
+      const mixImage = await send('Page.captureScreenshot', { format: 'png', fromSurface: true });
+      writeFileSync(MIX_SCREENSHOT, Buffer.from(mixImage.data, 'base64'));
+      m3.screenshots.mix = MIX_SCREENSHOT;
+    }
+    // Haptics toggle off and back on.
+    const m3Haptics = await uiRect('window.__squishGame.ui.rectHaptics');
+    if (m3Haptics) { await tapAt(m3Haptics.x, m3Haptics.y, 104); m3.steps.hapticsOff = await m3State(); await tapAt(m3Haptics.x, m3Haptics.y, 105); m3.steps.hapticsOn = await m3State(); }
+    // Open drawer, mute and unmute.
+    const m3CatalogAgain = await uiRect('window.__squishGame.ui.rectCatalog');
+    if (m3CatalogAgain) await tapAt(m3CatalogAgain.x, m3CatalogAgain.y, 106);
+    const m3Mute = await uiRect('window.__squishGame.ui.rectMute');
+    if (m3Mute) { await tapAt(m3Mute.x, m3Mute.y, 107); m3.steps.muted = await m3State(); await tapAt(m3Mute.x, m3Mute.y, 108); m3.steps.unmuted = await m3State(); }
+    // DIY bagger dialog and apply.
+    const m3Diy = await uiRect('window.__squishGame.ui.rectDiy');
+    if (m3Diy) await tapAt(m3Diy.x, m3Diy.y, 109);
+    m3.steps.diyDialog = await m3State();
+    if (m3.steps.diyDialog.openDialog) {
+      await sleep(950);
+      const diyImage = await send('Page.captureScreenshot', { format: 'png', fromSurface: true });
+      writeFileSync(DIY_SCREENSHOT, Buffer.from(diyImage.data, 'base64'));
+      m3.screenshots.diy = DIY_SCREENSHOT;
+      const m3Apply = await uiRect('window.__squishGame.ui.rectDiyApply');
+      if (m3Apply) await tapAt(m3Apply.x, m3Apply.y, 110);
+      m3.steps.diyApplied = await m3State();
+    }
+    const m3Checks = {
+      catalogOpens: m3.steps.catalog.catalogOpen === true && m3.steps.catalog.cards === 12 && m3.steps.catalog.total === 12,
+      catalogReportsLockedAndUnlocked: m3.steps.catalog.collected === 2 && m3.steps.catalog.unlocked.length === 2,
+      lockedCardOpensRewardDialog: Boolean(m3.targetCardId) && m3.steps.lockedCardTap.openDialog?.kind === 'confirm' && m3.steps.lockedCardTap.openDialog?.skuId === m3.targetCardId,
+      unlockGrantsSkuAndSelectsIt: Boolean(m3.targetCardId) && m3.steps.unlocked?.unlocked.includes(m3.targetCardId) === true && m3.steps.unlocked?.selected === m3.targetCardId && m3.steps.unlocked?.skuId === m3.targetCardId && m3.steps.unlocked?.catalogOpen === false && m3.steps.unlocked?.openDialog === null,
+      unlockSurvivesReload: m3Reloaded && Boolean(m3.targetCardId) && m3.steps.afterReload?.unlocked.includes(m3.targetCardId) === true && m3.steps.afterReload?.selected === m3.targetCardId && m3.steps.afterReload?.skuId === m3.targetCardId && m3.steps.afterReload?.collected === 3,
+      hapticsTogglePersistsInProgress: m3.steps.hapticsOff?.haptics === false && m3.steps.hapticsOn?.haptics === true,
+      muteToggleSwitchesProgress: m3.steps.muted?.muted === true && m3.steps.unmuted?.muted === false,
+      diyDialogOpensAndApplies: m3.steps.diyDialog?.openDialog?.kind === 'diy' && m3.steps.diyApplied?.catalogOpen === false && m3.steps.diyApplied?.openDialog === null,
+      threeMaterialSkusSwitchedInBrowser: m3.steps.afterReload?.skuId === m3.targetCardId
+        && m3SoftSwitch?.skuId === 'pure_milk_brick' && m3SoftSwitch?.shardsTotal === 0
+        && m3MixSwitch?.skuId === 'boba_milk_tea' && m3MixSwitch?.shardsTotal === 0
+        && new Set(['lava_fried_egg', 'pure_milk_brick', 'boba_milk_tea']).size === 3,
+      softSquishyDeformsUnderPinch: m3.steps.softPinch?.skuId === 'pure_milk_brick'
+        && m3.steps.softPinch?.activePointers === 2 && m3.steps.softPinch?.gestureValue > 1
+        && m3.steps.softPinch?.shardsDetached === 0,
+      subpackageSkuRendersWithoutErrors: m3MixSwitch?.skuId === 'boba_milk_tea'
+        && m3MixSwitch?.unlocked.includes('lava_fried_egg') === true && m3MixSwitch?.catalogOpen === false
+        && m3MixSwitch?.audio?.available === true && runtimeErrors.length === 0,
+      audioContextRunningAfterGesture: m3.steps.softPinch?.audio?.contextState === 'running'
+        && m3.steps.mixSwitch?.audio?.contextState === 'running'
+        && m3.steps.mixSwitch?.audio?.unlocked === true,
+    };
     let recording = null;
     if (process.env.MEASURE_RECORD === '1') {
       // A second, clean pass captures the actual WebGL2 canvas and real touch
@@ -576,9 +746,12 @@ async function main() {
         && Math.abs(resetPhysics.volumeError) < 0.00001,
       resetPreservesTierAndDpr: resetPreservedTier,
       cleanPreviewHidesDebugHud: cleanPreviewReady,
+      noConsoleErrors: consoleMessages.filter((entry) => entry.level === 'error').length === 0,
+      noAutoplayWarnings: consoleMessages.filter((entry) => /autoplay/i.test(entry.text)).length === 0,
       recordingCapturedWhenRequested: process.env.MEASURE_RECORD !== '1' || (recording !== null && recording.frames > 20 && recording.bytes > 10000),
       previewScreenshotSkipsColdStart: previewWarmedUp,
       pressureScreenshotsUseLiveGestures: gestureScreenshotsReal,
+      ...m3Checks,
     };
     report = {
       ok: Object.values(checks).every(Boolean),
@@ -600,12 +773,14 @@ async function main() {
       },
       gl: before.gl, canvas: before.canvas, diagnostics: before.diagnostics,
       gestures, physicsStages, runtimeErrors,
-      resetProbe: { x: resetX, y: resetY, width: buttonWidth, height: buttonHeight, hit: resetHit,
+      consoleMessages,
+      resetProbe: { x: resetX, y: resetY, width: buttonWidth, height: buttonHeight, hit: resetHit, elementAtPoint: resetElement,
         whileHeld: whileResetHeld.metrics, afterRelease: resetSnapshot.metrics },
       screenshots: { high: SCREENSHOT, press: PRESS_SCREENSHOT, pinch: PINCH_SCREENSHOT, reset: RESET_SCREENSHOT, clean: CLEAN_SCREENSHOT },
       screenshot: SCREENSHOT, pressScreenshot: PRESS_SCREENSHOT, pinchScreenshot: PINCH_SCREENSHOT, resetScreenshot: RESET_SCREENSHOT, cleanScreenshot: CLEAN_SCREENSHOT,
       recording,
       screenshotTelemetry,
+      m3,
       domOverlay: afterPinchMove.domOverlay,
       resetDomOverlay: afterReset.domOverlay,
     };

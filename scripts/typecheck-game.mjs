@@ -9,6 +9,7 @@ const projects = [
   'packages/sku-schema/tsconfig.json',
   'packages/physics-core/tsconfig.json',
   'packages/audio-synth/tsconfig.json',
+  'packages/game-state/tsconfig.json',
   'packages/platform-adapters/tsconfig.json',
   'apps/minigame/tsconfig.json',
 ];
