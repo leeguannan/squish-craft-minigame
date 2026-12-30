@@ -13,6 +13,19 @@ export const EGG_HALF_HEIGHT = 0.94;
 /** 4.5 logical pixels at the reference 360-wide bag maps to 0.0225 local units. */
 const LOCAL_UNITS_PER_PARTICLE_PIXEL = 1 / 200;
 
+/** Normalisation references for the acoustic-rate readout (measured on the 48×48 grid). */
+const STRAIN_RATE_REF = 0.9;
+const REBOUND_RATE_REF = 0.55;
+const SHEAR_ENERGY_REF = 3.2;
+const CORE_MIX_REF = 0.5;
+const HAND_SPEED_REF = 1.2;
+const PINCH_SPEED_REF = 0.9;
+const PINCH_SPAN_LIMIT = 0.65;
+
+function clamp01(value: number): number {
+  return value < 0 ? 0 : value > 1 ? 1 : value;
+}
+
 /**
  * Owns the pure physics solver and feeds it the latest standard gesture state.
  * No rendering, platform or timing code lives here, so the exact same controller
@@ -38,6 +51,25 @@ export class PhysicsController {
   private pinchVelocity = 0;
   private pinchAxisX = 1;
   private pinchAxisY = 0;
+  private pinchBaseDistance = 0;
+
+  // ---- Acoustic-rate readout (normalised, refreshed after each physics step) ----
+  /** RMS bag-height velocity, 0 at rest. */
+  bagStrainRate = 0;
+  /** RMS core flow magnitude (viscous shear energy), 0 at rest. */
+  coreShearEnergy = 0;
+  /** Post-release elastic rebound speed (zero while a finger is still down). */
+  reboundVelocity = 0;
+  /** Mean core colour mix normalized to [0, 1]. */
+  coreMix = 0;
+  /** Combined finger / core shear squeeze rate. */
+  squeezeRate = 0;
+  /** Pinch distance velocity normalized to [0, 1]. */
+  pinchSpeed = 0;
+  /** Pinch span relative to the gesture's starting separation. */
+  pinchAmount = 0;
+  /** Crush / pressure level from single-finger press or pinch stretch. */
+  crush = 0;
 
   constructor(manifest: SkuManifest, tier: QualityTier = 'high') {
     this.manifest = manifest;
@@ -69,6 +101,7 @@ export class PhysicsController {
   reset(): void {
     this.physics.reset();
     this.clearInputs();
+    this.zeroAcoustics();
   }
 
   /**
@@ -158,8 +191,13 @@ export class PhysicsController {
     this.singleVX = 0;
     this.singleVY = 0;
     this.pinchVelocity = 0;
+    this.pinchBaseDistance = 0;
     this.physics.clearSinglePointer();
     this.physics.clearPinch();
+    this.squeezeRate = 0;
+    this.pinchSpeed = 0;
+    this.pinchAmount = 0;
+    this.crush = 0;
   }
 
   /** Coordinates are pouch-local; velocity is local units per second. */
@@ -201,6 +239,7 @@ export class PhysicsController {
       this.physics.clearPinch();
       return;
     }
+    if (phase === 'start') this.pinchBaseDistance = Math.abs(distance);
     this.pinchActive = true;
     this.pinchX = centerX;
     this.pinchY = centerY;
@@ -209,6 +248,69 @@ export class PhysicsController {
     this.pinchAxisX = axisX;
     this.pinchAxisY = axisY;
     this.physics.setPinch(centerX, centerY, distance, velocity, rotationDelta, axisX, axisY);
+  }
+
+  private zeroAcoustics(): void {
+    this.bagStrainRate = 0;
+    this.coreShearEnergy = 0;
+    this.reboundVelocity = 0;
+    this.coreMix = 0;
+    this.squeezeRate = 0;
+    this.pinchSpeed = 0;
+    this.pinchAmount = 0;
+    this.crush = 0;
+  }
+
+  /**
+   * Refresh the normalised acoustic-rate readout from the solved physical
+   * fields. Scalar-only and allocation-free; called once after physics.step().
+   */
+  readAcoustics(): void {
+    const physics = this.physics;
+    const count = physics.nodeCount;
+    if (count <= 0) {
+      this.zeroAcoustics();
+      return;
+    }
+    const heightVelocity = physics.heightVelocity;
+    const flowX = physics.flowX;
+    const flowY = physics.flowY;
+    const mix = physics.mix;
+    let hv2 = 0;
+    let flow2 = 0;
+    let mixSum = 0;
+    for (let i = 0; i < count; i++) {
+      const hv = heightVelocity[i]!;
+      hv2 += hv * hv;
+      const fx = flowX[i]!;
+      const fy = flowY[i]!;
+      flow2 += fx * fx + fy * fy;
+      mixSum += mix[i]!;
+    }
+    const invCount = 1 / count;
+    const rmsHv = Math.sqrt(hv2 * invCount);
+    const rmsFlow = Math.sqrt(flow2 * invCount);
+    const pointerDown = this.singleActive || this.pinchActive;
+    this.bagStrainRate = clamp01(rmsHv / STRAIN_RATE_REF);
+    this.reboundVelocity = pointerDown ? 0 : clamp01(rmsHv / REBOUND_RATE_REF);
+    this.coreShearEnergy = clamp01(rmsFlow / SHEAR_ENERGY_REF);
+    this.coreMix = clamp01((mixSum * invCount) / CORE_MIX_REF);
+
+    const handSpeed = this.singleActive ? Math.hypot(this.singleVX, this.singleVY) : 0;
+    const pinchRelSpeed = this.pinchActive ? Math.abs(this.pinchVelocity) : 0;
+    this.squeezeRate = clamp01(
+      Math.max(handSpeed / HAND_SPEED_REF, pinchRelSpeed / PINCH_SPEED_REF, this.coreShearEnergy * 0.6),
+    );
+    this.pinchSpeed = clamp01(pinchRelSpeed / PINCH_SPEED_REF);
+    if (this.pinchActive) {
+      const base = Math.max(this.pinchBaseDistance, 0.1);
+      const span = Math.abs(this.pinchDistance - base) / base / PINCH_SPAN_LIMIT;
+      this.pinchAmount = clamp01(span);
+    } else {
+      this.pinchAmount = 0;
+    }
+    const press = this.singleActive ? clamp01(this.singlePressure) : 0;
+    this.crush = clamp01(Math.max(press, this.pinchAmount * 0.4));
   }
 
   /**

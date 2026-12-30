@@ -1,4 +1,5 @@
 import type {
+  AudioInterruptionListener,
   BridgeCreateOptions,
   CanvasOptions,
   CanvasSurface,
@@ -90,6 +91,10 @@ export interface WxRuntimeLike {
   offShow?(callback: () => void): void;
   onHide?(callback: () => void): void;
   offHide?(callback: () => void): void;
+  onAudioInterruptionBegin?(callback: () => void): void;
+  offAudioInterruptionBegin?(callback: () => void): void;
+  onAudioInterruptionEnd?(callback: () => void): void;
+  offAudioInterruptionEnd?(callback: () => void): void;
   onWindowResize?(callback: (result: WxWindowInfoLike) => void): void;
   offWindowResize?(callback: (result: WxWindowInfoLike) => void): void;
   onTouchStart?(callback: (event: WxTouchEventLike) => void): void;
@@ -219,6 +224,10 @@ export class WeChatBridge implements IPlatformBridge {
   }
 
   vibrate(strength: HapticStrength): boolean {
+    return this.vibrateShort(strength);
+  }
+
+  vibrateShort(strength: HapticStrength): boolean {
     if (typeof this.host.vibrateShort !== 'function') return false;
     try {
       this.host.vibrateShort({ type: strength });
@@ -226,6 +235,18 @@ export class WeChatBridge implements IPlatformBridge {
     } catch {
       return false;
     }
+  }
+
+  onAudioInterruption(listener: AudioInterruptionListener): () => void {
+    const host = this.host;
+    const onBegin = (): void => listener(true);
+    const onEnd = (): void => listener(false);
+    if (typeof host.onAudioInterruptionBegin === 'function') host.onAudioInterruptionBegin(onBegin);
+    if (typeof host.onAudioInterruptionEnd === 'function') host.onAudioInterruptionEnd(onEnd);
+    return () => {
+      if (typeof host.offAudioInterruptionBegin === 'function') host.offAudioInterruptionBegin(onBegin);
+      if (typeof host.offAudioInterruptionEnd === 'function') host.offAudioInterruptionEnd(onEnd);
+    };
   }
 
   requestAnimationFrame(callback: FrameCallback): number {
