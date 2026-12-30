@@ -172,8 +172,11 @@ export class SynthesisPlanner {
     plan.motion = speed;
     const stillEnvelope = bagStillEnvelopeWith(finite(frame.stillMs, 0), this.calibration);
     const bagActive = silent ? 0 : stillEnvelope;
+    const silky = this.calibration === AUDIO_SYNTH_CALIBRATION_SILKY;
     plan.bagGain = bagGainForSpeedWith(speed, this.calibration) * bagActive * this.bagProfile.gainScale;
-    plan.bagCutoffHz = clamp(bagFilterCutoffHzWith(speed, this.calibration) * this.bagProfile.brightness, 900, 7200);
+    const cutoffMin = silky ? this.calibration.bagFilterHz.min : 900;
+    const cutoffMax = silky ? this.calibration.bagFilterHz.max : 7200;
+    plan.bagCutoffHz = clamp(bagFilterCutoffHzWith(speed, this.calibration) * this.bagProfile.brightness, cutoffMin, cutoffMax);
     plan.bagQ = this.bagProfile.q;
     plan.bagRate = bagPlaybackRateForSpeedWith(speed, this.calibration) * this.bagProfile.rateScale;
     plan.bagAirGain = plan.bagGain * this.bagProfile.air;
@@ -221,7 +224,10 @@ export class SynthesisPlanner {
 
     // ---- Squelch bubbles: low-rate pulses that only fire under real squeeze -
     const bubbleActive = !silent && stillFade > 0 && this.squeezeSmooth > 0.12;
-    const bubbleHz = core.bubbleRateHz * (0.3 + 0.9 * this.squeezeSmooth) * (0.7 + 0.5 * this.coreMixSmooth) * (1 + 0.4 * this.pinchSmooth);
+    const bubbleHzRaw = core.bubbleRateHz * (0.3 + 0.9 * this.squeezeSmooth) * (0.7 + 0.5 * this.coreMixSmooth) * (1 + 0.4 * this.pinchSmooth);
+    // Silky keeps squelch bubbles in a gentle 2–6 Hz bed even at full squeeze,
+    // mix and pinch; the legacy A/B branch keeps the original faster roll.
+    const bubbleHz = silky ? clamp(bubbleHzRaw, 2, 6) : bubbleHzRaw;
     plan.coreBubbleHz = bubbleActive ? bubbleHz : 0;
     let pending = 0;
     if (bubbleActive && dt > 0) {

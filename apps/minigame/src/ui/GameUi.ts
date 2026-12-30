@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import type { IPlatformBridge } from '@squish-craft/platform-adapters';
+import type { IPlatformBridge, MenuButtonRect } from '@squish-craft/platform-adapters';
+import { HEADER_HEIGHT, HEADER_TOP_MARGIN, headerTopFor } from './safeLayout';
 
 /* ------------------------------------------------------------------ types */
 
@@ -174,6 +175,7 @@ export class GameUi {
   private height = 1;
   private safeTop = 0;
   private safeBottom = 0;
+  private menuButtonRect: MenuButtonRect | null = null;
   private pixelScale = 2;
   private released = false;
   private dirty = true;
@@ -242,12 +244,23 @@ export class GameUi {
 
   /* -------------------------------------------------------------- layout */
 
-  resize(cssWidth: number, cssHeight: number, safeTop: number, safeBottom: number): void {
+  resize(
+    cssWidth: number,
+    cssHeight: number,
+    safeTop: number,
+    safeBottom: number,
+    menuButtonRect: MenuButtonRect | null = null,
+  ): void {
     if (this.released) return;
     this.width = Math.max(1, cssWidth);
     this.height = Math.max(1, cssHeight);
     this.safeTop = Math.max(0, Number.isFinite(safeTop) ? safeTop : 0);
     this.safeBottom = Math.max(0, Number.isFinite(safeBottom) ? safeBottom : 0);
+    const rect = menuButtonRect;
+    this.menuButtonRect =
+      rect && [rect.left, rect.top, rect.right, rect.bottom].every(Number.isFinite)
+        ? { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }
+        : null;
     const scale = Math.min(2, Math.max(1, Math.min(2048 / this.width, 2048 / this.height)));
     this.pixelScale = scale;
     const w = Math.max(1, Math.round(this.width * scale));
@@ -366,9 +379,9 @@ export class GameUi {
   }
 
   private headerMetrics(): { leftW: number; rightW: number; top: number; h: number } {
-    const top = this.safeTop + 10;
+    const top = headerTopFor(this.safeTop, this.width, this.height, this.menuButtonRect);
     const compact = this.width < 360;
-    return { leftW: compact ? 96 : 110, rightW: compact ? 82 : 92, top, h: 36 };
+    return { leftW: compact ? 96 : 110, rightW: compact ? 82 : 92, top, h: HEADER_HEIGHT };
   }
 
   hitTest(nx: number, ny: number): UiHit | null {
@@ -513,7 +526,7 @@ export class GameUi {
     const s = this.snapshot;
     const px = 10;
     const pw = w - 20;
-    const pTop = this.safeTop + 50;
+    const pTop = Math.max(this.safeTop + 50, this.headerMetrics().top + HEADER_HEIGHT + HEADER_TOP_MARGIN);
     const pBottom = h - Math.max(14, this.safeBottom + 12);
     const ph = Math.max(240, pBottom - pTop);
 
@@ -583,7 +596,7 @@ export class GameUi {
     ctx.textBaseline = 'middle';
     ctx.fillStyle = legacy ? '#76583e' : '#7a4518';
     ctx.font = `700 11.5px ${DISPLAY_FONT}`;
-    ctx.fillText(legacy ? '声音 · 旧版' : '声音 · 轻柔', audioX + audioW / 2, audioY + audioH / 2 + 0.5);
+    ctx.fillText(legacy ? '声音 · 标准' : '声音 · 轻柔', audioX + audioW / 2, audioY + audioH / 2 + 0.5);
     this.rectAudio = { x: audioX, y: audioY, w: audioW, h: audioH };
 
     // Grid of 12 cards.

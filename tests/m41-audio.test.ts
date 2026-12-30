@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   AUDIO_SYNTH_CALIBRATION,
   AUDIO_SYNTH_CALIBRATION_SILKY,
+  CORE_SYNTH_PROFILES,
   SynthesisPlanner,
   softenBagProfile,
   softenCrustProfile,
@@ -26,7 +27,9 @@ function run(planner: SynthesisPlanner, frames = 80): void {
 
 test('silky calibration softens speed, brightness and core ceiling while preserving the 80 ms fade budget', () => {
   assert.equal(AUDIO_SYNTH_CALIBRATION.version, 'm0-contract-1');
-  assert.equal(AUDIO_SYNTH_CALIBRATION_SILKY.version, 'm41-silky-1');
+  assert.equal(AUDIO_SYNTH_CALIBRATION_SILKY.version, 'm41-silky-2');
+  assert.equal(AUDIO_SYNTH_CALIBRATION_SILKY.bagFilterHz.min, 650);
+  assert.equal(AUDIO_SYNTH_CALIBRATION_SILKY.bagFilterHz.max, 2200);
   for (const calibration of [AUDIO_SYNTH_CALIBRATION, AUDIO_SYNTH_CALIBRATION_SILKY]) {
     assert.equal(calibration.bagStillFadeMs, 80);
     assert.equal(calibration.bagStillFadeMs - calibration.bagIdleRampMs, 68);
@@ -50,6 +53,7 @@ test('silky derived profiles lower peak, darken high partials and fatten the cru
     const soft = softenBagProfile(base);
     assert.ok(soft.gainScale < base.gainScale && soft.brightness < base.brightness);
     assert.ok(soft.air < base.air && soft.q < base.q && soft.rateScale < base.rateScale);
+    assert.ok(Math.abs(soft.air - base.air * 0.1) < 1e-12, 'silky air layer is cut to a tenth');
     assert.equal(Object.isFrozen(soft), true);
   }
   const crust = softenCrustProfile(resolveCrustProfile('eggshell_crack', FEEL));
@@ -63,12 +67,16 @@ test('silky derived profiles lower peak, darken high partials and fatten the cru
   assert.ok(core.q < coreBase.q && core.gainScale < coreBase.gainScale && core.wet < coreBase.wet);
   assert.ok(core.bubbleRateHz < coreBase.bubbleRateHz && core.bubbleHz < coreBase.bubbleHz);
   assert.ok(core.bubbleDecayMs > coreBase.bubbleDecayMs && core.releaseMs > coreBase.releaseMs);
+  for (const baseCore of Object.values(CORE_SYNTH_PROFILES)) {
+    const softCore = softenCoreProfile(baseCore);
+    assert.ok(softCore.bubbleRateHz >= 2 && softCore.bubbleRateHz <= 6, 'silky bubble rate stays in the 2–6 Hz range');
+  }
 });
 
 test('planner exposes a reproducible legacy branch and a strictly softer default silky branch', () => {
   const silky = new SynthesisPlanner('opp_crisp_v1', 'eggshell_crack', 'lava_squelch', FEEL);
   const legacy = new SynthesisPlanner('opp_crisp_v1', 'eggshell_crack', 'lava_squelch', FEEL, AUDIO_SYNTH_CALIBRATION);
-  assert.equal(silky.calibration.version, 'm41-silky-1');
+  assert.equal(silky.calibration.version, 'm41-silky-2');
   assert.equal(legacy.calibration.version, 'm0-contract-1');
   assert.equal(legacy.bagProfile, resolveBagProfile('opp_crisp_v1', FEEL), 'legacy uses untouched table profiles');
   assert.equal(legacy.coreProfile, resolveCoreProfile('lava_squelch', FEEL));
@@ -84,7 +92,15 @@ test('planner exposes a reproducible legacy branch and a strictly softer default
   assert.ok(silky.plan.coreResonanceHz < legacy.plan.coreResonanceHz);
   assert.ok(silky.plan.coreQ < legacy.plan.coreQ, 'silky core resonance is less sharp');
   assert.ok(silky.plan.coreBubbleHz < legacy.plan.coreBubbleHz, 'fewer bubble pulses per second');
+  assert.ok(silky.plan.bagCutoffHz >= 650 && silky.plan.bagCutoffHz <= 2200, 'silky bag cutoff stays in 650–2200 Hz');
+  assert.ok(silky.plan.bagAirGain <= silky.plan.bagGain * 0.05, 'silky air layer is at most 5% of the bag gain');
+  assert.ok(silky.plan.coreBubbleHz >= 2 && silky.plan.coreBubbleHz <= 6, 'active silky bubbles pulse at 2–6 Hz');
   assert.ok(silky.plan.coreGain > 0 && silky.plan.bagGain > 0);
+  for (const speed of [0, 0.1, 0.4, 0.8, 1.5]) {
+    const sweep = new SynthesisPlanner('opp_crisp_v1', 'eggshell_crack', 'lava_squelch', FEEL);
+    sweep.update({ ...FRAME, pointerSpeed: speed, bagStrainRate: speed }, 16);
+    assert.ok(sweep.plan.bagCutoffHz >= 650 && sweep.plan.bagCutoffHz <= 2200, `cutoff at speed ${speed}`);
+  }
   // Stillness fade budget is unchanged on both branches.
   for (const planner of [silky, legacy]) {
     planner.update({ ...FRAME, pointerSpeed: 0, bagStrainRate: 0, coreShearEnergy: 0, squeezeRate: 0, pinchSpeed: 0, pinchAmount: 0, crush: 0, reboundVelocity: 0, stillMs: 80, silent: true }, 16);

@@ -166,6 +166,22 @@ const WHITE_NOISE_SECONDS = 1.5;
 const CORE_PULSE_VOICES = 3;
 const BAG_FADE_START_MS = AUDIO_SYNTH_CALIBRATION_SILKY.bagStillFadeMs - AUDIO_SYNTH_CALIBRATION_SILKY.bagIdleRampMs;
 const PULSE_DETUNE: readonly number[] = [0.92, 1.0, 1.09];
+const SILKY_MASTER_GAIN = 0.35;
+const LEGACY_MASTER_GAIN = 1;
+const SILKY_DYNAMICS = Object.freeze({
+  threshold: -4,
+  knee: 12,
+  ratio: 2.5,
+  attack: 0.015,
+  release: 0.25,
+});
+const LEGACY_DYNAMICS = Object.freeze({
+  threshold: -8,
+  knee: 20,
+  ratio: 3,
+  attack: 0.012,
+  release: 0.22,
+});
 
 function clamp(value: number, min: number, max: number): number {
   return value < min ? min : value > max ? max : value;
@@ -228,6 +244,7 @@ interface PulseVoiceNodes {
 interface GraphHandles {
   readonly ctx: GraphContextLike;
   readonly master: GainLike;
+  readonly compressor: CompressorLike | null;
   readonly bagGain: GainLike;
   readonly bagAirGain: GainLike;
   readonly bagFilter: FilterLike;
@@ -368,7 +385,7 @@ export class AudioEngine implements AudioSynthContract {
 
   /**
    * A/B switch between the M4.1 silky balance and the legacy M0/M2 balance.
-   * Only the pure planner and future crust events change; the reserved audio
+   * The planner, master gain and limiter follow the style; the reserved audio
    * graph stays allocated, so switching never leaks nodes or re-locks audio.
    */
   setAudioStyle(style: AudioStyle): void {
@@ -377,6 +394,11 @@ export class AudioEngine implements AudioSynthContract {
     this.planner = this.makePlanner(this.manifestSlice);
     this.crustPool.reset();
     this.lastCrustRequestMs = 0;
+    const graph = this.graph;
+    if (graph) {
+      this.applyMasterTarget();
+      this.applyDynamics(graph);
+    }
   }
 
   private effectiveCrustProfile() {
@@ -742,19 +764,24 @@ export class AudioEngine implements AudioSynthContract {
     };
     const allSources: BufferSourceLike[] = [];
 
-    // Master bus: quiet headroom gain -> limiter -> destination.
+    // Master bus: quiet headroom gain -> gentle limiter -> destination.
+    // Silky runs at a bedside-friendly 0.35 and a soft 2.5:1 ceiling; the
+    // legacy A/B branch keeps unity gain and the original firmer limiter.
     const master = makeGain();
-    master.gain.value = 1;
+    master.gain.value = this.audioStyle === 'silky' ? SILKY_MASTER_GAIN : LEGACY_MASTER_GAIN;
     let tail: AudioNodeLike = master;
+    let compressorNode: CompressorLike | null = null;
     if (typeof ctx.createDynamicsCompressor === 'function') {
       const compressor = ctx.createDynamicsCompressor();
-      compressor.threshold.value = -8;
-      compressor.knee.value = 20;
-      compressor.ratio.value = 3;
-      compressor.attack.value = 0.012;
-      compressor.release.value = 0.22;
+      const dynamics = this.audioStyle === 'silky' ? SILKY_DYNAMICS : LEGACY_DYNAMICS;
+      compressor.threshold.value = dynamics.threshold;
+      compressor.knee.value = dynamics.knee;
+      compressor.ratio.value = dynamics.ratio;
+      compressor.attack.value = dynamics.attack;
+      compressor.release.value = dynamics.release;
       master.connect(compressor);
       tail = compressor;
+      compressorNode = compressor;
       nodeCount++;
     }
     tail.connect(ctx.destination);
@@ -849,6 +876,7 @@ export class AudioEngine implements AudioSynthContract {
     return {
       ctx,
       master,
+      compressor: compressorNode,
       bagGain,
       bagAirGain,
       bagFilter,
@@ -910,8 +938,23 @@ export class AudioEngine implements AudioSynthContract {
     const graph = this.graph;
     if (!graph) return;
     const t = now ?? graph.ctx.currentTime;
-    const target = this.lifecycle.silent ? 0 : 1;
+    const target = this.lifecycle.silent
+      ? 0
+      : this.audioStyle === 'silky' ? SILKY_MASTER_GAIN : LEGACY_MASTER_GAIN;
     graph.master.gain.setTargetAtTime(target, t, 0.015);
+  }
+
+  /** Move the limiter to the selected style's settings without rebuilding the graph. */
+  private applyDynamics(graph: GraphHandles): void {
+    const compressor = graph.compressor;
+    if (!compressor) return;
+    const dynamics = this.audioStyle === 'silky' ? SILKY_DYNAMICS : LEGACY_DYNAMICS;
+    const now = graph.ctx.currentTime;
+    compressor.threshold.setTargetAtTime(dynamics.threshold, now, 0.02);
+    compressor.knee.setTargetAtTime(dynamics.knee, now, 0.02);
+    compressor.ratio.setTargetAtTime(dynamics.ratio, now, 0.02);
+    compressor.attack.setTargetAtTime(dynamics.attack, now, 0.02);
+    compressor.release.setTargetAtTime(dynamics.release, now, 0.02);
   }
 
   private triggerPulse(graph: GraphHandles, plan: SynthPlan, now: number): void {

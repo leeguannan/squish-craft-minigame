@@ -1,6 +1,13 @@
 import * as THREE from 'three';
 import type { IPlatformBridge } from '@squish-craft/platform-adapters';
 import type { SkuVisual } from '@squish-craft/sku-schema';
+import {
+  layoutSealGlyphs,
+  sealCenterYFor,
+  SEAL_FRAME_SIZE,
+  titleFontSizeFor,
+  TITLE_LARGE_MAX_CHARS,
+} from './PrintSeal';
 
 interface PrintCanvas {
   width: number;
@@ -102,8 +109,9 @@ export function createFilmPrintArtwork(
 
   // Main title: three or four heavy display glyphs, 约 36–38% of bag width.
   const title = visual.printTitle;
-  const titleSize = title.length <= 3 ? 122 : 98;
-  const titleTracking = title.length <= 3 ? 7 : 4;
+  const titleChars = Array.from(title).length;
+  const titleSize = titleFontSizeFor(title);
+  const titleTracking = titleChars <= TITLE_LARGE_MAX_CHARS ? 7 : 4;
   ctx.font = `900 ${titleSize}px ${DISPLAY_FONT}`;
   ctx.fillStyle = rgbaFromHex(visual.inkColor, 0.84);
   drawTracked(ctx, title, ART_WIDTH * 0.5, 636, titleTracking);
@@ -114,16 +122,19 @@ export function createFilmPrintArtwork(
   const subtitleTracking = 8.5;
   ctx.font = `800 ${subtitleSize}px ${LATIN_FONT}`;
   const subtitleWidth = trackedWidth(ctx, subtitle, subtitleTracking);
-  const sealSize = 88;
+  const sealSize = SEAL_FRAME_SIZE;
   const gap = 42;
   const subtitleCentre = ART_WIDTH * 0.5 - (sealSize + gap) * 0.34;
   ctx.fillStyle = rgbaFromHex(visual.inkColor, 0.82);
   drawTracked(ctx, subtitle, subtitleCentre, 726, subtitleTracking);
 
-  // A single small vermilion seal, vertically set and slightly hand-stamped.
+  // A single small vermilion seal, slightly hand-stamped. Text layout is
+  // shared with Node tests: 1–3 glyphs stack, 4+ form a 2-column stamp grid.
   const sealX = subtitleCentre + subtitleWidth * 0.5 + gap + sealSize * 0.5;
+  const sealY = sealCenterYFor(title, sealSize);
+  const sealLayout = layoutSealGlyphs(visual.sealText, sealSize);
   ctx.save();
-  ctx.translate(sealX, 721);
+  ctx.translate(sealX, sealY);
   ctx.rotate(-0.052);
   ctx.fillStyle = rgbaFromHex(visual.stampColor, 0.07);
   roundedPath(ctx, -sealSize * 0.5, -sealSize * 0.5, sealSize, sealSize, 13);
@@ -136,12 +147,12 @@ export function createFilmPrintArtwork(
   roundedPath(ctx, -sealSize * 0.5 + 7, -sealSize * 0.5 + 7, sealSize - 14, sealSize - 14, 8);
   ctx.stroke();
   ctx.fillStyle = rgbaFromHex(visual.stampColor, 0.91);
-  ctx.font = `900 34px ${DISPLAY_FONT}`;
-  const sealGlyphs = Array.from(visual.sealText);
-  const lineGap = 35;
-  const top = -((sealGlyphs.length - 1) * lineGap) * 0.5 + 1;
-  for (let i = 0; i < sealGlyphs.length; i++) {
-    ctx.fillText(sealGlyphs[i]!, 0, top + i * lineGap);
+  ctx.font = `900 ${sealLayout.fontSize}px ${DISPLAY_FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (let i = 0; i < sealLayout.glyphs.length; i++) {
+    const glyph = sealLayout.glyphs[i]!;
+    ctx.fillText(glyph.char, glyph.x, glyph.y);
   }
   ctx.restore();
 

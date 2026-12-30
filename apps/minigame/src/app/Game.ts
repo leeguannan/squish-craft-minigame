@@ -698,7 +698,7 @@ export class Game {
       this.audio.setAudioStyle(next);
       this.persist();
       this.syncUiHeader();
-      this.ui.showToast(next === 'silky' ? '声音已切换 · 轻柔' : '声音已切换 · 旧版', nowMs, 1300);
+      this.ui.showToast(next === 'silky' ? '声音已切换 · 轻柔' : '声音已切换 · 标准', nowMs, 1300);
       return true;
     }
     if (hit === 'catalog_diy') {
@@ -910,7 +910,13 @@ export class Game {
       viewport.height,
       viewport.safeAreaBottom,
     );
-    this.ui.resize(viewport.width, viewport.height, viewport.safeAreaTop ?? 0, viewport.safeAreaBottom);
+    this.ui.resize(
+      viewport.width,
+      viewport.height,
+      viewport.safeAreaTop ?? 0,
+      viewport.safeAreaBottom,
+      viewport.menuButtonRect ?? null,
+    );
   }
 
   /* -------------------------- persistence & catalog ------------------------ */

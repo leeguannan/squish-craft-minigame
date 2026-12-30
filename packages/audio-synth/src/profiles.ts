@@ -199,7 +199,9 @@ export function softenBagProfile(profile: BagSynthProfile): BagSynthProfile {
     brightness: profile.brightness * 0.94,
     gainScale: profile.gainScale * 0.8,
     q: profile.q * 0.92,
-    air: profile.air * 0.58,
+    // The airy high-pass band is almost closed in silky mode so white-noise
+    // hiss never floats above the bed; legacy keeps the original air amount.
+    air: profile.air * 0.1,
     rateScale: profile.rateScale * 0.97,
   });
 }
@@ -223,7 +225,7 @@ export function softenCoreProfile(profile: CoreSynthProfile): CoreSynthProfile {
     q: profile.q * 0.68,
     gainScale: profile.gainScale * 0.82,
     wet: profile.wet * 0.86,
-    bubbleRateHz: profile.bubbleRateHz * 0.62,
+    bubbleRateHz: clamp(profile.bubbleRateHz * 0.35, 2, 6),
     bubbleDecayMs: profile.bubbleDecayMs * 1.1,
     bubbleHz: Math.max(90, profile.bubbleHz * 0.78),
     releaseMs: profile.releaseMs * 1.18,

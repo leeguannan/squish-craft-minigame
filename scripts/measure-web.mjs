@@ -27,6 +27,7 @@ const SOFT_SCREENSHOT = join(REPORT_DIR, 'web-soft.png');
 const MIX_SCREENSHOT = join(REPORT_DIR, 'web-mixin.png');
 const MOCHI_SCREENSHOT = join(REPORT_DIR, 'web-mochi.png');
 const BRICK_SCREENSHOT = join(REPORT_DIR, 'web-brick.png');
+const BRICK_SEAL_SCREENSHOT = join(REPORT_DIR, 'web-brick-seal.png');
 const CUP_SCREENSHOT = join(REPORT_DIR, 'web-cup.png');
 const PLAYTHROUGH_VIDEO = join(REPORT_DIR, 'm1-playthrough.webm');
 const REPORT = join(REPORT_DIR, 'web-measure.json');
@@ -537,7 +538,11 @@ async function main() {
     const m3SoftSwitch = await switchToSku('pure_milk_brick', 112);
     m3.steps.softSwitch = m3SoftSwitch;
     if (m3SoftSwitch) {
-      await sleep(350);
+      // Let the 1.4 s "开捏" toast clear before capturing the rest seal.
+      await sleep(1550);
+      const sealImage = await send('Page.captureScreenshot', { format: 'png', fromSurface: true });
+      writeFileSync(BRICK_SEAL_SCREENSHOT, Buffer.from(sealImage.data, 'base64'));
+      m3.screenshots.brickSeal = BRICK_SEAL_SCREENSHOT;
       await touch('touchStart', [[115, 505, 113], [315, 505, 114]]);
       await sleep(140);
       await touch('touchMove', [[70, 505, 113], [360, 505, 114]]);
@@ -683,14 +688,14 @@ async function main() {
         && Math.abs(m41.steps.mochiPinch?.volumeError ?? 1) < 1e-5,
       soundStyleDefaultsSilkyAndTogglesToLegacy: m41.steps.soundBefore?.audioStyle === 'silky'
         && m41.steps.soundBefore?.audio?.audioStyle === 'silky'
-        && m41.steps.soundBefore?.audio?.calibrationVersion === 'm41-silky-1'
+        && m41.steps.soundBefore?.audio?.calibrationVersion === 'm41-silky-2'
         && m41.steps.soundToggled?.audioStyle === 'legacy'
         && m41.steps.soundToggled?.audio?.audioStyle === 'legacy'
         && m41.steps.soundToggled?.audio?.calibrationVersion === 'm0-contract-1',
       soundStylePersistsAcrossReloadAndRestores: m41.steps.soundReloaded?.audioStyle === 'legacy'
         && m41.steps.soundReloaded?.audio?.calibrationVersion === 'm0-contract-1'
         && m41.steps.soundRestored?.audioStyle === 'silky'
-        && m41.steps.soundRestored?.audio?.calibrationVersion === 'm41-silky-1',
+        && m41.steps.soundRestored?.audio?.calibrationVersion === 'm41-silky-2',
     };
     // M4: opt-in stage-2 adaptive render-scale regression. Default product builds keep it off;
     // this pageload explicitly enables the configuration switch (`?adaptiveDpr=1`) and samples

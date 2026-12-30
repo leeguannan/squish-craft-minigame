@@ -51,7 +51,7 @@ export const AUDIO_SYNTH_CALIBRATION = Object.freeze({
  * six-voice crust budget remain identical on both branches.
  */
 export const AUDIO_SYNTH_CALIBRATION_SILKY: AudioCalibration = Object.freeze({
-  version: 'm41-silky-1',
+  version: 'm41-silky-2',
   sampleRateHz: 22050,
   bagStillFadeMs: 80,
   bagIdleRampMs: 12,
@@ -61,7 +61,7 @@ export const AUDIO_SYNTH_CALIBRATION_SILKY: AudioCalibration = Object.freeze({
   crustVoiceReleaseMs: 46,
   bagGain: Object.freeze({ speedMin: 0.02, speedMax: 0.55, maxGain: 0.62 }),
   bagPlaybackRate: Object.freeze({ base: 0.88, speedPerUnit: 0.22, min: 0.86, max: 1.12 }),
-  bagFilterHz: Object.freeze({ min: 1700, max: 4300 }),
+  bagFilterHz: Object.freeze({ min: 650, max: 2200 }),
   coreGain: Object.freeze({ maxGain: 0.56, smoothingMs: 36 }),
   hapticCooldownMs: Object.freeze({ light: 140, medium: 90, heavy: 75 } as const),
 });

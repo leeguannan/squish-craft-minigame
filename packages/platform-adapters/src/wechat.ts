@@ -21,6 +21,7 @@ import type {
   ViewportMetrics,
   VisibilityListener,
 } from './bridge';
+import { normalizeMenuButtonRect } from './bridge';
 
 /** Structural subset of the WeChat Mini Game `wx` namespace used in M0. */
 export interface WxTouchLike {
@@ -113,6 +114,12 @@ export interface WxRuntimeLike {
   createCanvas?(): WxCanvasLike;
   getWindowInfo?(): WxWindowInfoLike;
   getSystemInfoSync?(): WxWindowInfoLike;
+  getMenuButtonBoundingClientRect?(): {
+    readonly left: number;
+    readonly top: number;
+    readonly right: number;
+    readonly bottom: number;
+  };
   createWebAudioContext?(): unknown;
   createInnerAudioContext?(): unknown;
   vibrateShort?(options: WxVibrateOptions): void;
@@ -554,12 +561,21 @@ export class WeChatBridge implements IPlatformBridge {
     const safeBottom = info?.safeArea ? Math.max(0, height - info.safeArea.bottom) : 0;
     this.viewWidth = width;
     this.viewHeight = height;
+    let menuButtonRect: ViewportMetrics['menuButtonRect'];
+    if (typeof this.host.getMenuButtonBoundingClientRect === 'function') {
+      try {
+        menuButtonRect = normalizeMenuButtonRect(this.host.getMenuButtonBoundingClientRect(), width, height);
+      } catch {
+        menuButtonRect = undefined;
+      }
+    }
     return {
       width,
       height,
       pixelRatio,
       safeAreaTop: Math.max(0, safeTop),
       safeAreaBottom: safeBottom,
+      ...(menuButtonRect ? { menuButtonRect } : {}),
     };
   }
 }
