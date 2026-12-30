@@ -336,7 +336,10 @@ export class Game {
     this.fallbackController = null;
     this.fallbackBagRenderer = null;
     this.qualityTier = 'medium';
-    this.renderScaleIndex = 0;
+    // Stage 2 is monotonic: keep the already-reduced scale even when the
+    // high→medium tier downgrade happens at the 0.7 floor. Resetting to 1
+    // here would raise the drawing-buffer DPR again on the next applyViewport.
+    if (!this.adaptiveRenderScaleEnabled) this.renderScaleIndex = 0;
     this.windowsSinceRenderScaleStep = RENDER_SCALE_COOLDOWN_WINDOWS;
     this.governor.reset();
     this.applyViewport(this.viewport);

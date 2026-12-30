@@ -220,6 +220,15 @@ async function main() {
         canvas: { width: renderer.domElement.width, height: renderer.domElement.height,
           cssWidth: renderer.domElement.clientWidth, cssHeight: renderer.domElement.clientHeight },
         domOverlay: document.body.innerText,
+        debugCards: (() => {
+          const top = document.querySelector('.hud__top');
+          if (!top) return null;
+          const brand = top.querySelector('.brand');
+          const telemetry = top.querySelector('.telemetry');
+          const rect = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { top: r.top, right: r.right, bottom: r.bottom, left: r.left, width: r.width, height: r.height }; };
+          const box = rect(top);
+          return box ? { ...box, viewportWidth: innerWidth, viewportHeight: innerHeight, brand: rect(brand), telemetry: rect(telemetry) } : null;
+        })(),
         bootErrorHidden: document.getElementById('boot-error')?.hidden ?? null,
         webgl2: renderer.capabilities.isWebGL2,
         userAgent: navigator.userAgent,
@@ -651,6 +660,15 @@ async function main() {
       audioBackendTracksEngine: before.metrics.audioBackend !== '未启用'
         && m3.steps.softPinch?.audioBackend?.startsWith('运行中') === true
         && m3.steps.afterReload?.audioBackend !== '未启用',
+      // The canvas-native header spans CSS y=10..46. QA cards must sit below it
+      // (not merely be transparent) and still fit inside the viewport.
+      debugCardsClearCanvasHeader: before.debugCards !== null
+        && before.debugCards.top >= 50
+        && before.debugCards.bottom <= before.debugCards.viewportHeight
+        && before.debugCards.brand !== null
+        && before.debugCards.telemetry !== null
+        && before.debugCards.brand.top >= 50
+        && before.debugCards.telemetry.top >= 50,
       hudShowsAudioAndRenderTelemetry: /(?:^|\n)AUDIO\n/.test(afterReset.domOverlay)
         && /(?:^|\n)RENDER\n/.test(afterReset.domOverlay)
         && /p50\s+\d/.test(afterReset.domOverlay),
@@ -867,7 +885,7 @@ async function main() {
       recording,
       screenshotTelemetry,
       m3,
-      m4: { metrics: { qualityTier: before.metrics.qualityTier, effectiveRenderDpr: before.metrics.effectiveRenderDpr, drawingBuffer:[before.metrics.drawingBufferWidth, before.metrics.drawingBufferHeight], audioBackend: before.metrics.audioBackend, adaptiveRenderScale: before.metrics.adaptiveRenderScale }, adaptiveProbe, adaptiveRecoveredAtFloor },
+      m4: { metrics: { qualityTier: before.metrics.qualityTier, effectiveRenderDpr: before.metrics.effectiveRenderDpr, drawingBuffer:[before.metrics.drawingBufferWidth, before.metrics.drawingBufferHeight], audioBackend: before.metrics.audioBackend, adaptiveRenderScale: before.metrics.adaptiveRenderScale }, debugCards: before.debugCards, adaptiveProbe, adaptiveRecoveredAtFloor },
       domOverlay: afterPinchMove.domOverlay,
       resetDomOverlay: afterReset.domOverlay,
     };
