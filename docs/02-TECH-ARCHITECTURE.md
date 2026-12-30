@@ -113,25 +113,24 @@
 ### 4.1 声学设计第一原则
 **严禁使用“按下播放固定 3 秒 MP3、松手停止”的粗糙做法！** 真实的 ASMR 治愈感来自“手指移动速度、按压深度、材质脆度与声音频谱的毫秒级同步”。
 
-### 4.2 四通道物理声学混合架构（基于 `wx.createWebAudioContext()`）
+### 4.2 四通道物理声学混合架构（`AudioEngine` + `audio-synth` 纯策略包）
+
+所有宿主音频对象均经 `IPlatformBridge.createAudioContext()` 获得，首次用户手势内同步懒创建；`packages/audio-synth` 只包含数据表、纯调制函数与策略状态机，不引用任何宿主全局。
+
 1. **通道 A：塑料袋动态摩擦器（OPP Crinkle Synth）**
-   - 预加载 2 条无缝循环的高清近场塑料袋摩擦母带（轻柔沙沙声 + 深皱脆响声），输入 `BiquadFilterNode (bandpass)` + `GainNode`。
-   - 实时映射：`bagStrainSpeed = |dStrain/dt| + 0.6 * pointerSpeed` →
-     - `gain = smoothstep(0.02, 0.45, bagStrainSpeed) * 0.75`（使用 `setTargetAtTime(..., 0.04)` 平滑包络，杜绝爆音咔哒声）
-     - `playbackRate = clamp(0.88 + bagStrainSpeed * 0.35, 0.85, 1.22)`
-     - `filterFreq = 1800Hz ~ 5200Hz`（速度越快高频越清脆）。
+   - 白噪声由确定性种子在内存生成，绝不加载固定录音；`white noise → band-pass → gain` 加一路高频“空气感” high-pass。
+   - 实时映射：`pointerSpeed`、`bagStrainRate` 与 `stillMs` 驱动增益、带通中心频率、滤波 Q 与播放速率；`bagGainForSpeed`、`bagFilterCutoffHz`、`bagPlaybackRateForSpeed`、`bagStillEnvelope` 均为纯函数。
+   - 默认校准 `AUDIO_SYNTH_CALIBRATION_SILKY`（`m41-silky-2`）：`gain max 0.62`、`playbackRate 0.86–1.12`、`filter 650–2200 Hz`；「标准」口径 `AUDIO_SYNTH_CALIBRATION`（`m0-contract-1`，`0.75 / 0.85–1.22 / 1800–5200 Hz`）保留为显式 A/B 回退。无论哪套，静置 80 ms 内增益线性归零（68 ms 起淡出 12 ms）。
 2. **通道 B：脆壳断裂瞬态池（Fracture One-Shot Pool）**
-   - 按材质分类配置 8~12 条极短瞬态采样（`egg_crack_01..10`, `choco_snap_01..10`, `chestnut_pop_01..08`）。
-   - 监听 `ShardDetachedEvent`，采用 **Shuffle Bag 无连续重复随机策略** 触发播放；根据单帧碎裂面积调整 Gain 与微幅 Pitch 偏移（`±8%`）；实施 **35ms 最小间隔节流** 与 **最大并发 6 声道**，防止手指猛按时音频削波破音。
+   - 监听 `SquishPhysics` 的 `drainEvents()`（`ShardDetachedEvent`），按 `manifest.audio.crustPool` 选择数据表内的脆壳 profile；`CrustVoicePool` 统一执行 **35 ms 最小间隔**与 **6 声道上限**，preallocated 槽位与确定性 PRNG 给出 ±8% 音高/衰减微差。
+   - 每个声道由白噪带通（高频脆裂）+ 低频 thump 体（粉噪低通）叠加；起音/释放尾由校准控制（默认 5 ms / 46 ms）；不铺任何预录采样。无脆壳 SKU 的 `crustPool` 为 `null`，不会创建碎裂事件。
 3. **通道 C：内芯粘滞/爆浆/慢回弹通道（Core Viscous Squelch）**
-   - 实时计算软体内核剪切应变总能量 `coreShearEnergy` 与松手回弹速率 `reboundVelocity`。
-   - 湿润流心类调制湿滑“咕叽/冒泡”循环纹理；奶糯慢回弹类在松手瞬间叠加极轻柔的“海绵吸气/回弹噗嗤”微声。
-4. **通道 D：触觉线性马达反馈（Haptic Curve Mapper）**
-   - 封装微信小游戏 `wx.vibrateShort`：
-     - 脆壳大块裂开：`type: 'heavy'`（最小冷却 `75ms`）；
-     - 连续碎裂/颗粒挤压：`type: 'medium'`（最小冷却 `90ms`）；
-     - 软体柔捏/双指慢拉：`type: 'light'`（节律间隔 `140ms`，仅在速度越过阈值时触发）；
-   - 严格响应右上角 `震动` 开关，并在应用切入后台（`wx.onHide`）时立即静音与暂停物理循环。
+   - `PhysicsController.readAcoustics()` 每步输出 `coreShearEnergy`、`reboundVelocity`、`coreMix`、`squeezeRate`、`pinchSpeed`、`pinchAmount`；`SynthesisPlanner` 做一阶平滑并驱动粉噪低通+共振带通，以及 3 个预分配的低频脉冲声部（`bubblesPending`，零每帧分配）。
+   - `coreMix` 越高内芯越“实”，`pinch` 与 `rebound` 提高湿润度；总增益上限默认 0.56，静置 500 ms 后内芯声归零；轻柔分支把冒泡率限制在 2–6 Hz。
+   - 主总线：轻柔主增益 `0.35`、压缩器 `threshold -4 dB / knee 12 / ratio 2.5:1 / attack 15 ms / release 250 ms`；标准口径主增益 `1.0`、压缩器 `-8 dB / 20 / 3:1 / 12 ms / 220 ms`。
+4. **通道 D：触觉与生命周期（Haptic + Lifecycle）**
+   - 统一经 `IPlatformBridge.vibrateShort(strength)`；映射：`crustCrack → light`（冷却 140 ms）、`repinchReset → medium`（90 ms）、`strongPress → heavy`（75 ms）。Web 无 `navigator.vibrate` 或未取得用户激活时静默降级；鸿蒙/小米/抖音/微信分别走各自 `qg/tt/wx.vibrateShort`。
+   - 静音开关驱动主增益；切后台/宿主音频打断标记 `graphStale` 并暂停；下次用户手势同步重建音频图并恢复；`AudioLifecycle` 纯状态机负责“锁→运行→后台/打断→恢复”的门控。
 
 ---
 

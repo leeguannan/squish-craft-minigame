@@ -230,10 +230,11 @@ export class Game {
     );
     this.physicsController = new PhysicsController(this.manifest, this.qualityTier);
     this.physics = this.physicsController.physics;
-    this.audio = new AudioEngine(bridge, audioSliceOf(this.manifest));
+    this.audio = new AudioEngine(bridge, audioSliceOf(this.manifest), { audioStyle: this.progress.audioStyle });
     this.metrics.audioBackend = this.audio.backendLabel;
     this.audio.setMasterMuted(this.progress.muted);
     this.audio.setHapticsEnabled(this.progress.hapticsEnabled);
+    this.audio.setAudioStyle(this.progress.audioStyle);
     this.bagRenderer = new BagRenderer(
       this.stageRenderer.renderer,
       bridge,
@@ -640,6 +641,7 @@ export class Game {
       name: this.manifest.name,
       hapticOn: this.progress.hapticsEnabled,
       muted: this.progress.muted,
+      audioStyle: this.progress.audioStyle,
     };
     this.ui.setSnapshot(snapshot);
     if (this.ui.isCatalogOpen) this.ui.setCatalog(true, this.catalogCards());
@@ -688,6 +690,15 @@ export class Game {
       this.persist();
       this.syncUiHeader();
       this.ui.showToast(next ? '音效已静音' : '音效已开启', nowMs, 1300);
+      return true;
+    }
+    if (hit === 'catalog_audio') {
+      const next = this.progress.audioStyle === 'legacy' ? 'silky' : 'legacy';
+      this.progress = setPreferences(this.progress, { audioStyle: next });
+      this.audio.setAudioStyle(next);
+      this.persist();
+      this.syncUiHeader();
+      this.ui.showToast(next === 'silky' ? '声音已切换 · 轻柔' : '声音已切换 · 标准', nowMs, 1300);
       return true;
     }
     if (hit === 'catalog_diy') {
@@ -899,7 +910,13 @@ export class Game {
       viewport.height,
       viewport.safeAreaBottom,
     );
-    this.ui.resize(viewport.width, viewport.height, viewport.safeAreaTop ?? 0, viewport.safeAreaBottom);
+    this.ui.resize(
+      viewport.width,
+      viewport.height,
+      viewport.safeAreaTop ?? 0,
+      viewport.safeAreaBottom,
+      viewport.menuButtonRect ?? null,
+    );
   }
 
   /* -------------------------- persistence & catalog ------------------------ */

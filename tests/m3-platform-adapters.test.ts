@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { WebBridge } from '../packages/platform-adapters/src/web';
+import { WeChatBridge } from '../packages/platform-adapters/src/wechat';
 import { DouyinBridge } from '../packages/platform-adapters/src/douyin';
 import { QuickGameBridge } from '../packages/platform-adapters/src/quickgame';
 
@@ -170,4 +171,54 @@ test('every target export maps to its own adapter entry', () => {
     const adapters = [...source.matchAll(/from ['"]\.\.\/(web|wechat|douyin|quickgame)['"]/g)].map((m) => m[1]);
     assert.deepEqual(adapters, [expectedAdapter[condition]], `${condition} entry imports only its own adapter`);
   }
+});
+
+test('WeChat and Douyin read post-subpackage manifests by the same root-relative POSIX path after load', async () => {
+  const catalog = JSON.parse(readFileSync(path.join(root, 'apps/minigame/assets/skus/catalog.json'), 'utf8')) as {
+    items: Array<{ id: string; entry: string }>;
+  };
+  for (const item of catalog.items) {
+    assert.equal(
+      item.entry,
+      `skus/${item.id}/manifest.json`,
+      `${item.id} entry must be the code-package root path shared by dist/wx and dist/tt`,
+    );
+    assert.equal(item.entry.includes('./') || item.entry.includes('../') || item.entry.startsWith('/'), false);
+  }
+
+  const wxPaths: string[] = [];
+  const wxBridge = new WeChatBridge({
+    host: {
+      getFileSystemManager: () => ({
+        readFile: (options: { filePath: string; encoding: string; success: (result: { data: string }) => void; fail: (error: Error) => void }) => {
+          wxPaths.push(options.filePath);
+          options.success({ data: '{"id":"lava_fried_egg"}' });
+        },
+      }),
+    },
+    global: {},
+  });
+  assert.equal(await wxBridge.readSubpackageFile('skus/lava_fried_egg/manifest.json'), '{"id":"lava_fried_egg"}');
+  assert.deepEqual(wxPaths, ['skus/lava_fried_egg/manifest.json']);
+
+  const ttEvents: string[] = [];
+  const ttBridge = new DouyinBridge({
+    host: {
+      loadSubpackage: (options: { name: string; success: () => void }) => {
+        ttEvents.push(`load:${options.name}`);
+        options.success();
+        return undefined;
+      },
+      getFileSystemManager: () => ({
+        readFile: (options: { filePath: string; encoding: string; success: (result: { data: string }) => void; fail: (error: Error) => void }) => {
+          ttEvents.push(`read:${options.filePath}`);
+          options.success({ data: '{"id":"lava_fried_egg"}' });
+        },
+      }),
+    },
+    global: {},
+  });
+  await ttBridge.loadSubpackage('sku_lava_fried_egg');
+  assert.equal(await ttBridge.readSubpackageFile('skus/lava_fried_egg/manifest.json'), '{"id":"lava_fried_egg"}');
+  assert.deepEqual(ttEvents, ['load:sku_lava_fried_egg', 'read:skus/lava_fried_egg/manifest.json']);
 });

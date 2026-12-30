@@ -503,7 +503,7 @@ test('core squelch is driven by mix/squeeze/pinch and pulses stay gated while lo
   assert.equal(engine.requestCrustVoice({ pool: 'eggshell_crack', intensity: 1, pan: 0.5, timeMs: 200 }), false);
   assert.equal(ctx.gains[0]!.gain.last('target')?.value, 0, 'master target is zero while muted');
   engine.setMasterMuted(false);
-  assert.equal(ctx.gains[0]!.gain.last('target')?.value, 1, 'master target restored when unmuted');
+  assert.ok(Math.abs((ctx.gains[0]!.gain.last('target')?.value ?? 0) - 0.35) < 1e-9, 'silky master target restored when unmuted');
   assert.equal(engine.diagnostics().silent, false);
 
   // Stillness fades the core out.
@@ -1000,4 +1000,55 @@ test('M4 A1: 50 background/foreground cycles leave only one live graph and leak 
   engine.dispose();
   assert.equal(live.closeCalls, 1);
   assert.equal(harness.listenerCount(), 0);
+});
+
+test('M4.1 silky master runs at 0.35 with gentle limiting; legacy A/B and style switches restore the original balance', async () => {
+  const harness = createCycleBridge(() => new FakeAudioContext());
+  const engine = new AudioEngine(harness.bridge, MANIFEST, { seed: 9 });
+  engine.onUserGesture();
+  await flush();
+  assert.equal(harness.contexts.length, 1);
+  const silkyCtx = harness.contexts[0]!;
+  const silkyMaster = silkyCtx.gains[0]!;
+  const silkyComp = silkyCtx.compressors[0]!;
+  assert.ok(Math.abs(silkyMaster.gain.value - 0.35) < 1e-12, 'silky graph boots at 0.35');
+  assert.ok(Math.abs((silkyMaster.gain.last('target')?.value ?? 0) - 0.35) < 1e-9, 'resume keeps the silky master target');
+  assert.equal(silkyComp.threshold.value, -4);
+  assert.equal(silkyComp.ratio.value, 2.5);
+  assert.equal(silkyComp.knee.value, 12);
+  assert.equal(silkyComp.attack.value, 0.015);
+  assert.equal(silkyComp.release.value, 0.25);
+  assert.equal(engine.diagnostics().calibrationVersion, 'm41-silky-2');
+
+  engine.setAudioStyle('legacy');
+  assert.equal(engine.currentAudioStyle, 'legacy');
+  assert.equal(engine.diagnostics().calibrationVersion, 'm0-contract-1');
+  assert.equal(silkyMaster.gain.last('target')?.value, 1, 'legacy restores unity master gain');
+  assert.equal(silkyComp.threshold.last('target')?.value, -8, 'legacy restores the firmer limiter');
+  assert.equal(silkyComp.ratio.last('target')?.value, 3);
+  assert.equal(silkyCtx.gains.length, 20, 'style switch reuses the allocated graph');
+  assert.equal(silkyCtx.compressors.length, 1);
+
+  engine.setAudioStyle('silky');
+  assert.ok(Math.abs((silkyMaster.gain.last('target')?.value ?? 0) - 0.35) < 1e-9);
+  assert.equal(silkyComp.threshold.last('target')?.value, -4);
+  assert.equal(silkyComp.ratio.last('target')?.value, 2.5);
+
+  engine.setMasterMuted(true);
+  assert.equal(silkyMaster.gain.last('target')?.value, 0);
+  engine.setMasterMuted(false);
+  assert.ok(Math.abs((silkyMaster.gain.last('target')?.value ?? 0) - 0.35) < 1e-9);
+  assert.equal(silkyCtx.gains.length, 20);
+  engine.dispose();
+
+  const legacyHarness = createCycleBridge(() => new FakeAudioContext());
+  const legacyEngine = new AudioEngine(legacyHarness.bridge, MANIFEST, { seed: 10, audioStyle: 'legacy' });
+  legacyEngine.onUserGesture();
+  await flush();
+  const legacyCtx = legacyHarness.contexts[0]!;
+  assert.equal(legacyCtx.gains[0]!.gain.value, 1);
+  assert.equal(legacyCtx.gains[0]!.gain.last('target')?.value, 1);
+  assert.equal(legacyCtx.compressors[0]!.threshold.value, -8);
+  assert.equal(legacyCtx.compressors[0]!.ratio.value, 3);
+  legacyEngine.dispose();
 });

@@ -139,15 +139,17 @@ test('core squelch rises with mix, squeeze speed, pinch and rebound without allo
   const low = planner.plan.coreGain;
   assert.ok(low > 0, 'pinch / mix produces core sound');
 
-  const squeeze = run(
-    planner,
-    frame({ coreShearEnergy: 0.7, squeezeRate: 0.9, coreMix: 0.8, pinchSpeed: 0.9, pinchAmount: 0.8, crush: 0.9 }),
-    240,
-  );
+  const squeezeFrame = frame({ coreShearEnergy: 0.7, squeezeRate: 0.9, coreMix: 0.8, pinchSpeed: 0.9, pinchAmount: 0.8, crush: 0.9 });
+  let squeeze = planner.plan;
+  let emitted = 0;
+  for (let i = 0; i < 15; i++) {
+    squeeze = planner.update(squeezeFrame, 16);
+    emitted += squeeze.bubblesPending;
+  }
   assert.ok(squeeze.coreGain > low, 'faster squeeze and higher mix are louder');
   assert.ok(squeeze.coreWetGain < squeeze.coreGain, 'wet resonant layer stays below the summed core budget');
   assert.ok(squeeze.coreGain <= AUDIO_SYNTH_CALIBRATION.coreGain.maxGain * planner.coreProfile.gainScale * 1.9, 'core gain is bounded');
-  assert.ok(squeeze.bubblesPending > 0, 'sustained squeeze emits squelch pulses');
+  assert.ok(emitted > 0, 'sustained squeeze emits squelch pulses over time');
   assert.ok(squeeze.bubblesPending <= 4, 'pulses per tick are capped');
   assert.equal(planner.update(frame({ coreShearEnergy: 0.7, squeezeRate: 0.9, coreMix: 0.8 }), 16), planRef, 'same reusable plan object');
 

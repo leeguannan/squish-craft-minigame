@@ -54,12 +54,47 @@ export interface CanvasSurface {
   readonly height: number;
 }
 
+/** Host capsule rectangle in logical CSS pixels, origin at the viewport top-left. */
+export interface MenuButtonRect {
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+}
+
 export interface ViewportMetrics {
   readonly width: number;
   readonly height: number;
   readonly pixelRatio: number;
   readonly safeAreaTop: number;
   readonly safeAreaBottom: number;
+  /** Optional top-right system capsule (mini-game menu button) to keep top UI clear of. */
+  readonly menuButtonRect?: MenuButtonRect;
+}
+
+/**
+ * Clamp a host capsule rect to the viewport and reject malformed readings.
+ * Kept pure so every host adapter and layout test can share one interpretation.
+ */
+export function normalizeMenuButtonRect(
+  raw: unknown,
+  viewportWidth: number,
+  viewportHeight: number,
+): MenuButtonRect | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined;
+  const candidate = raw as Partial<MenuButtonRect>;
+  const left = Number(candidate.left);
+  const top = Number(candidate.top);
+  const right = Number(candidate.right);
+  const bottom = Number(candidate.bottom);
+  if (![left, top, right, bottom].every(Number.isFinite)) return undefined;
+  if (!(viewportWidth > 0 && viewportHeight > 0)) return undefined;
+  const clampedLeft = Math.max(0, Math.min(viewportWidth, left));
+  const clampedTop = Math.max(0, Math.min(viewportHeight, top));
+  const clampedRight = Math.max(clampedLeft, Math.min(viewportWidth, right));
+  const clampedBottom = Math.max(clampedTop, Math.min(viewportHeight, bottom));
+  if (clampedRight <= clampedLeft || clampedBottom <= clampedTop) return undefined;
+  return { left: clampedLeft, top: clampedTop, right: clampedRight, bottom: clampedBottom };
 }
 
 export interface SharePayload {

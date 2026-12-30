@@ -14,11 +14,15 @@ export const INTERSTITIAL_MIN_KNEAD_MS = 20 * 1000;
 export const INTERSTITIAL_MIN_SKUS = 3;
 export const INTERSTITIAL_POST_RELEASE_MS = 15 * 1000;
 
+export type AudioStylePreference = 'silky' | 'legacy';
+
 export interface PlayerProgress {
   readonly version: typeof PROGRESS_VERSION;
   readonly unlockedSkuIds: readonly string[];
   readonly muted: boolean;
   readonly hapticsEnabled: boolean;
+  /** M4.1 A/B sound style: silky is the tuneful default; legacy reproduces M2. */
+  readonly audioStyle: AudioStylePreference;
   readonly firstSeenAtMs: number;
   readonly totalKneadMs: number;
   readonly playedSkuIds: readonly string[];
@@ -69,6 +73,7 @@ export function createDefaultProgress(nowMs: number, freeSkuIds: readonly string
     unlockedSkuIds: free,
     muted: false,
     hapticsEnabled: true,
+    audioStyle: 'silky',
     firstSeenAtMs: Math.max(0, finiteNumber(nowMs, 0)),
     totalKneadMs: 0,
     playedSkuIds: [],
@@ -107,6 +112,7 @@ export function parseProgress(raw: string | null, options: ProgressParseOptions)
     unlockedSkuIds,
     muted: data.muted === true,
     hapticsEnabled: data.hapticsEnabled !== false,
+    audioStyle: data.audioStyle === 'legacy' ? 'legacy' : 'silky',
     // A future firstSeen value (clock rollback) is clamped so the grace window cannot grow forever.
     firstSeenAtMs: Math.min(firstSeen, options.nowMs),
     totalKneadMs: nonNegative(data.totalKneadMs, 0),
@@ -136,11 +142,17 @@ export function selectSku(progress: PlayerProgress, skuId: string, unlocked: boo
   return { ...progress, selectedSkuId: skuId };
 }
 
-export function setPreferences(progress: PlayerProgress, patch: { muted?: boolean; hapticsEnabled?: boolean }): PlayerProgress {
+export function setPreferences(
+  progress: PlayerProgress,
+  patch: { muted?: boolean; hapticsEnabled?: boolean; audioStyle?: AudioStylePreference },
+): PlayerProgress {
   const muted = patch.muted === undefined ? progress.muted : patch.muted;
   const hapticsEnabled = patch.hapticsEnabled === undefined ? progress.hapticsEnabled : patch.hapticsEnabled;
-  if (muted === progress.muted && hapticsEnabled === progress.hapticsEnabled) return progress;
-  return { ...progress, muted, hapticsEnabled };
+  const audioStyle = patch.audioStyle === undefined ? progress.audioStyle : patch.audioStyle;
+  if (muted === progress.muted && hapticsEnabled === progress.hapticsEnabled && audioStyle === progress.audioStyle) {
+    return progress;
+  }
+  return { ...progress, muted, hapticsEnabled, audioStyle };
 }
 
 /** Accumulate effective kneading and remember which SKUs have been genuinely played. */

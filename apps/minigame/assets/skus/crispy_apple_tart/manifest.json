@@ -13,14 +13,20 @@
     "sealPattern": "serrated_clear",
     "wrinkleIntensity": 0.86
   },
+  "shape": {
+    "kind": "pill",
+    "aspect": 1.12,
+    "cornerRatio": 0.72,
+    "dome": 0.3
+  },
   "physics": {
     "hasCrust": true,
     "crustShardCount": 68,
     "crustFractureThreshold": 0.4,
     "viscosity": 0.42,
-    "elasticity": 0.28,
-    "reboundHalfLifeSec": 2.2,
-    "stretchCohesion": 0.55,
+    "elasticity": 0.3,
+    "reboundHalfLifeSec": 2.4,
+    "stretchCohesion": 0.58,
     "colorMixRate": 0.5
   },
   "particles": {

@@ -13,22 +13,28 @@
     "sealPattern": "rippled_vacuum",
     "wrinkleIntensity": 0.78
   },
+  "shape": {
+    "kind": "cup",
+    "aspect": 0.86,
+    "cornerRatio": 0.8,
+    "dome": 0.34
+  },
   "physics": {
     "hasCrust": false,
     "crustShardCount": 0,
     "crustFractureThreshold": 0,
-    "viscosity": 0.38,
-    "elasticity": 0.46,
-    "reboundHalfLifeSec": 1.6,
-    "stretchCohesion": 0.5,
-    "colorMixRate": 0.62
+    "viscosity": 0.36,
+    "elasticity": 0.4,
+    "reboundHalfLifeSec": 0.9,
+    "stretchCohesion": 0.9,
+    "colorMixRate": 0.72
   },
   "particles": {
     "type": "tapioca_pearls",
     "label": "黑糖波霸珍珠",
-    "count": 90,
-    "radiusPx": 5.2,
-    "drag": 0.64
+    "count": 72,
+    "radiusPx": 7.2,
+    "drag": 0.42
   },
   "audio": {
     "bagProfile": "opp_soft_v1",

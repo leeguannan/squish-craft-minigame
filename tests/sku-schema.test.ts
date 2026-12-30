@@ -65,12 +65,12 @@ test('the first catalog contains twelve valid, uniquely identified SKU manifests
 
 test('the six specified launch recipes keep their physics, particle and audio parameters', () => {
   const expected = [
-    ['salted_egg_lava', '流心咸鸭蛋', 'SALTED EGG', 0.38, 0.22, 0.15, 3.2, 0.35, 110, 'eggshell_crack', 'lava_squelch', 260],
-    ['sea_salt_mint_choco', '海盐薄巧', 'SEA SALT CHOCO', 0.32, 0.58, 0.42, 1.5, 0.25, 95, 'choco_snap', 'dense_cream', 245],
-    ['butter_pineapple_bun', '黄油菠萝包', 'PINEAPPLE BUN', 0.42, 0.52, 0.72, 1.8, 0.32, 120, 'pastry_crumble', 'sponge_rebound', 255],
-    ['lava_fried_egg', '爆浆荷包蛋', 'FRIED EGG', 0.28, 0.2, 0.48, 1.4, 0.4, 65, 'thin_membrane_pop', 'yolk_ooze', 220],
-    ['pistachio_donut', '开心果甜甜圈', 'PISTACHIO DONUT', 0.36, 0.55, 0.65, 1.6, 0.3, 110, 'glaze_crack', 'soft_dough', 250],
-    ['crispy_apple_tart', '脆皮苹果派', 'APPLE PIE', 0.4, 0.42, 0.28,2.2, 0.55, 90, 'pastry_crumble', 'jam_squelch', 240],
+    ['salted_egg_lava', '流心咸鸭蛋', 'SALTED EGG', 0.36, 0.1, 0.08, 6.4, 0.5, 110, 'eggshell_crack', 'lava_squelch', 260],
+    ['sea_salt_mint_choco', '海盐薄巧', 'SEA SALT CHOCO', 0.32, 0.55, 0.4, 1.6, 0.28, 95, 'choco_snap', 'dense_cream', 245],
+    ['butter_pineapple_bun', '黄油菠萝包', 'PINEAPPLE BUN', 0.44, 0.68, 0.44, 4.3, 0.38, 120, 'pastry_crumble', 'sponge_rebound', 255],
+    ['lava_fried_egg', '爆浆荷包蛋', 'FRIED EGG', 0.3, 0.07, 0.1, 5.6, 0.62, 65, 'thin_membrane_pop', 'yolk_ooze', 220],
+    ['pistachio_donut', '开心果甜甜圈', 'PISTACHIO DONUT', 0.36, 0.56, 0.58, 1.7, 0.32, 110, 'glaze_crack', 'soft_dough', 250],
+    ['crispy_apple_tart', '脆皮苹果派', 'APPLE PIE', 0.4, 0.42, 0.3, 2.4, 0.58, 90, 'pastry_crumble', 'jam_squelch', 240],
   ] as const;
   for (const [id, name, label, threshold, viscosity, elasticity, halfLife, cohesion, count, crack, core, budget] of expected) {
     const manifest = byId.get(id);

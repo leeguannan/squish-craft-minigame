@@ -13,15 +13,21 @@
     "sealPattern": "heat_sealed",
     "wrinkleIntensity": 0.82
   },
+  "shape": {
+    "kind": "brick",
+    "aspect": 0.82,
+    "cornerRatio": 0.28,
+    "dome": 0.3
+  },
   "physics": {
     "hasCrust": true,
     "crustShardCount": 60,
     "crustFractureThreshold": 0.32,
-    "viscosity": 0.58,
-    "elasticity": 0.42,
-    "reboundHalfLifeSec": 1.5,
-    "stretchCohesion": 0.25,
-    "colorMixRate": 0.35
+    "viscosity": 0.55,
+    "elasticity": 0.4,
+    "reboundHalfLifeSec": 1.6,
+    "stretchCohesion": 0.28,
+    "colorMixRate": 0.38
   },
   "particles": {
     "type": "sea_salt_crystals",

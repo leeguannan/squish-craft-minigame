@@ -1,5 +1,5 @@
 import { SquishPhysics, type PinchGesturePhase, type SingleGesturePhase } from '@squish-craft/physics-core';
-import type { SkuManifest } from '@squish-craft/sku-schema';
+import { resolveSkuShape, type SkuManifest } from '@squish-craft/sku-schema';
 import { activeParticleCount, QUALITY_PROFILES, type QualityProfile, type QualityTier } from '../app/quality';
 
 /** Reference high-tier grid; the medium profile drives the solver with 36×36. */
@@ -75,15 +75,25 @@ export class PhysicsController {
     this.manifest = manifest;
     this.quality = QUALITY_PROFILES[tier];
     const feel = manifest.physics;
+    const shape = resolveSkuShape(manifest.shape, feel.hasCrust);
+    const maxHalfW = 0.88;
+    const maxHalfH = 0.94;
+    const cutoff = maxHalfW / maxHalfH;
+    const halfW = shape.aspect >= cutoff ? maxHalfW : maxHalfH * shape.aspect;
+    const halfH = shape.aspect >= cutoff ? maxHalfW / shape.aspect : maxHalfH;
+    const bodyHalfWidth = Math.max(0.42, Math.min(maxHalfW, halfW));
+    const bodyHalfHeight = Math.max(0.42, Math.min(maxHalfH, halfH));
     this.physics = new SquishPhysics({
       width: POUCH_WIDTH,
       height: POUCH_HEIGHT,
       columns: this.quality.columns,
       rows: this.quality.rows,
-      bodyShape: 'egg',
-      eggHalfWidth: EGG_HALF_WIDTH,
-      eggHalfHeight: EGG_HALF_HEIGHT,
-      contactRadius: Math.min(POUCH_WIDTH, POUCH_HEIGHT) * 0.265,
+      bodyShape: shape.kind,
+      bodyExponent: shape.exponent,
+      bodyTaper: shape.taper,
+      eggHalfWidth: bodyHalfWidth,
+      eggHalfHeight: bodyHalfHeight,
+      contactRadius: Math.max(0.3, Math.min(0.5, Math.min(bodyHalfWidth, bodyHalfHeight) * 0.56)),
       hasCrust: feel.hasCrust && feel.crustShardCount > 0,
       crustShardCount: feel.crustShardCount,
       crustFractureThreshold: feel.crustFractureThreshold,

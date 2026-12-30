@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { IPlatformBridge } from '@squish-craft/platform-adapters';
 import type { SquishPhysics } from '@squish-craft/physics-core';
-import type { SkuManifest } from '@squish-craft/sku-schema';
+import { resolveSkuShape, type SkuManifest } from '@squish-craft/sku-schema';
 import { ResetButton } from '../ui/ResetButton';
 import { createFilmPrintArtwork, type FilmPrintArtwork } from './FilmPrint';
 import {
@@ -129,6 +129,7 @@ export class BagRenderer {
   readonly particleCapacity: number;
   private readonly manifest: SkuManifest;
   private readonly physics: SquishPhysics;
+  private readonly domeDepth: number;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly solidScene = new THREE.Scene();
   private readonly overlayScene = new THREE.Scene();
@@ -209,6 +210,7 @@ export class BagRenderer {
   ) {
     this.manifest = manifest;
     this.physics = physics;
+    this.domeDepth = resolveSkuShape(manifest.shape, manifest.physics.hasCrust).dome;
     this.particleCapacity = Math.max(physics.particleCount, Math.floor(particleCapacity));
     const visual = manifest.visual;
 
@@ -590,10 +592,16 @@ export class BagRenderer {
     return (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy;
   }
 
-  private eggDome(x: number, y: number): number {
+  /** Data-driven superellipse dome; same silhouette math the solver uses for gates. */
+  private bodySurface(x: number, y: number): number {
     const p = this.physics;
-    const r2 = (x * x) / (p.eggHalfW * p.eggHalfW) + (y * y) / (p.eggHalfH * p.eggHalfH);
-    return BAG_VIEW.eggDepth * Math.sqrt(Math.max(0.00035, 1 - Math.min(r2, 0.9999)));
+    const ay = p.eggHalfH;
+    const yN = y / ay;
+    const flank = p.eggHalfW * Math.max(0.2, 1 + p.bodyTaper * yN);
+    const xN = x / flank;
+    const e = p.bodyExponent;
+    const rn = Math.pow(Math.pow(Math.abs(xN), e) + Math.pow(Math.abs(yN), e), 1 / e);
+    return this.domeDepth * Math.sqrt(Math.max(0.00035, 1 - Math.pow(Math.min(rn, 0.9999), e)));
   }
 
   /** Attached cells first, then detached cells, so loose shell floats over the seam. */
@@ -628,9 +636,9 @@ export class BagRenderer {
     const ax = p.eggHalfW;
     const ay = p.eggHalfH;
     const height = p.heightField;
-    const depth = BAG_VIEW.eggDepth;
     const dentDepth = BAG_VIEW.dentDepth;
     const eps = 0.018;
+    const shapePower = 2 / p.bodyExponent;
 
     // ------------------------------------------------------- liquid body
     const bPos = this.bodyPositions;
@@ -640,22 +648,27 @@ export class BagRenderer {
     for (let ring = 0; ring <= BODY_RINGS; ring++) {
       const r = ring / BODY_RINGS;
       for (let seg = 0; seg < BODY_SEGMENTS; seg++) {
-        const hx = ax * r * this.bodyRingCos[vi]!;
-        const hy = ay * r * this.bodyRingSin[vi]!;
+        const ca = this.bodyRingCos[vi]!;
+        const sa = this.bodyRingSin[vi]!;
+        const baseX = (ca < 0 ? -1 : 1) * Math.pow(Math.abs(ca), shapePower) * ax * r;
+        const baseY = (sa < 0 ? -1 : 1) * Math.pow(Math.abs(sa), shapePower) * ay * r;
+        const hy = baseY;
+        const hx = baseX * (1 + p.bodyTaper * (baseY / ay));
         const ox = this.sampleField(p.offsetX, hx, hy);
         const oy = this.sampleField(p.offsetY, hx, hy);
         const h = this.sampleField(height, hx, hy);
         const k = vi * 3;
         bPos[k] = hx + ox * CONTOUR_DISPLACEMENT_GAIN;
         bPos[k + 1] = hy + oy * CONTOUR_DISPLACEMENT_GAIN;
-        bPos[k + 2] = this.eggDome(hx, hy) + (h - 1) * dentDepth;
+        bPos[k + 2] = this.bodySurface(hx, hy) + (h - 1) * dentDepth;
 
         const dhx = (this.sampleField(height, hx + eps, hy) - this.sampleField(height, hx - eps, hy)) / (2 * eps);
         const dhy = (this.sampleField(height, hx, hy + eps) - this.sampleField(height, hx, hy - eps)) / (2 * eps);
-        const r2 = Math.min(0.9999, (hx * hx) / (ax * ax) + (hy * hy) / (ay * ay));
-        const invZ = 1 / Math.sqrt(Math.max(0.00035, 1 - r2));
-        const dzdx = -depth * (hx / (ax * ax)) * invZ + dhx * dentDepth;
-        const dzdy = -depth * (hy / (ay * ay)) * invZ + dhy * dentDepth;
+        const domeEps = 0.012;
+        const domeDx = (this.bodySurface(hx + domeEps, hy) - this.bodySurface(hx - domeEps, hy)) / (2 * domeEps);
+        const domeDy = (this.bodySurface(hx, hy + domeEps) - this.bodySurface(hx, hy - domeEps)) / (2 * domeEps);
+        const dzdx = domeDx + dhx * dentDepth;
+        const dzdy = domeDy + dhy * dentDepth;
         const invLen = 1 / Math.sqrt(dzdx * dzdx + dzdy * dzdy + 1);
         bNorm[k] = -dzdx * invLen;
         bNorm[k + 1] = -dzdy * invLen;
@@ -689,14 +702,15 @@ export class BagRenderer {
           const h = this.sampleField(height, hx, hy);
           cPos[k] = hx + ox * CONTOUR_DISPLACEMENT_GAIN;
           cPos[k + 1] = hy + oy * CONTOUR_DISPLACEMENT_GAIN;
-          cPos[k + 2] = this.eggDome(hx, hy) + (h - 1) * dentDepth + BAG_VIEW.crustLift;
+          cPos[k + 2] = this.bodySurface(hx, hy) + (h - 1) * dentDepth + BAG_VIEW.crustLift;
 
           const dhx = (this.sampleField(height, hx + epsC, hy) - this.sampleField(height, hx - epsC, hy)) / (2 * epsC);
           const dhy = (this.sampleField(height, hx, hy + epsC) - this.sampleField(height, hx, hy - epsC)) / (2 * epsC);
-          const r2 = Math.min(0.9999, (hx * hx) / (ax * ax) + (hy * hy) / (ay * ay));
-          const invZ = 1 / Math.sqrt(Math.max(0.00035, 1 - r2));
-          const dzdx = -depth * (hx / (ax * ax)) * invZ + dhx * dentDepth;
-          const dzdy = -depth * (hy / (ay * ay)) * invZ + dhy * dentDepth;
+          const domeEps = 0.012;
+          const domeDx = (this.bodySurface(hx + domeEps, hy) - this.bodySurface(hx - domeEps, hy)) / (2 * domeEps);
+          const domeDy = (this.bodySurface(hx, hy + domeEps) - this.bodySurface(hx, hy - domeEps)) / (2 * domeEps);
+          const dzdx = domeDx + dhx * dentDepth;
+          const dzdy = domeDy + dhy * dentDepth;
           const invLen = 1 / Math.sqrt(dzdx * dzdx + dzdy * dzdy + 1);
           cNorm[k] = -dzdx * invLen;
           cNorm[k + 1] = -dzdy * invLen;
@@ -711,17 +725,16 @@ export class BagRenderer {
           const ry = (lx * sn + ly * cs) * scale;
           const homeX = (topo.homeX[s] ?? 0) + lx;
           const homeY = (topo.homeY[s] ?? 0) + ly;
-          const centerDome = this.eggDome(topo.homeX[s] ?? 0, topo.homeY[s] ?? 0);
-          const localDome = (this.eggDome(homeX, homeY) - centerDome) * scale;
+          const centerDome = this.bodySurface(topo.homeX[s] ?? 0, topo.homeY[s] ?? 0);
+          const localDome = (this.bodySurface(homeX, homeY) - centerDome) * scale;
           cPos[k] = (p.shardX[s] ?? 0) + rx;
           cPos[k + 1] = (p.shardY[s] ?? 0) + ry;
           cPos[k + 2] = centerDome + localDome + BAG_VIEW.detachedLift + (1 - scale) * 0.12;
 
           // Rotate the shell's rest-surface normal with the rigid cell.
-          const r2 = Math.min(0.9999, (homeX * homeX) / (ax * ax) + (homeY * homeY) / (ay * ay));
-          const invZ = 1 / Math.sqrt(Math.max(0.00035, 1 - r2));
-          const restX = depth * (homeX / (ax * ax)) * invZ;
-          const restY = depth * (homeY / (ay * ay)) * invZ;
+          const domeEps = 0.012;
+          const restX = -(this.bodySurface(homeX + domeEps, homeY) - this.bodySurface(homeX - domeEps, homeY)) / (2 * domeEps);
+          const restY = -(this.bodySurface(homeX, homeY + domeEps) - this.bodySurface(homeX, homeY - domeEps)) / (2 * domeEps);
           const invRest = 1 / Math.sqrt(restX * restX + restY * restY + 1);
           const nx0 = restX * invRest;
           const ny0 = restY * invRest;

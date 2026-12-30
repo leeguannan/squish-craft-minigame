@@ -4,7 +4,7 @@
   "index": 8,
   "name": "纯牛奶砖",
   "englishLabel": "MILK BRICK",
-  "stampText": "慢回弹",
+  "stampText": "Q弹回正",
   "category": "creamy",
   "monetizationTier": "free",
   "bagStyle": {
@@ -13,15 +13,21 @@
     "sealPattern": "smooth_clear",
     "wrinkleIntensity": 0.7
   },
+  "shape": {
+    "kind": "brick",
+    "aspect": 1.04,
+    "cornerRatio": 0.36,
+    "dome": 0.3
+  },
   "physics": {
     "hasCrust": false,
     "crustShardCount": 0,
     "crustFractureThreshold": 0,
-    "viscosity": 0.72,
-    "elasticity": 0.85,
-    "reboundHalfLifeSec": 1.9,
-    "stretchCohesion": 0.62,
-    "colorMixRate": 0.05
+    "viscosity": 0.28,
+    "elasticity": 0.92,
+    "reboundHalfLifeSec": 0.42,
+    "stretchCohesion": 0.45,
+    "colorMixRate": 0.06
   },
   "particles": {
     "type": "none",
@@ -36,7 +42,7 @@
     "coreProfile": "memory_foam_puff"
   },
   "guidance": {
-    "initial": "深按奶砖中央，静看 2 秒慢回弹",
+    "initial": "按下奶砖看它 Q 弹回正，静候 1 秒",
     "cracked": "慢慢加力，感受奶砖在指腹下塌陷",
     "kneading": "双指向外拉长，再慢慢松手",
     "mastered": "适合睡前放空的柔和手感"
@@ -59,6 +65,6 @@
     "gloss": 0.5,
     "printTitle": "纯奶砖",
     "printSubtitle": "MILK BRICK",
-    "sealText": "慢回弹"
+    "sealText": "Q弹回正"
   }
 }

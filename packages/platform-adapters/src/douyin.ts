@@ -21,6 +21,7 @@ import type {
   ViewportMetrics,
   VisibilityListener,
 } from './bridge';
+import { normalizeMenuButtonRect } from './bridge';
 
 export interface TtCanvasLike {
   width: number;
@@ -59,6 +60,12 @@ export interface TtRuntimeLike {
   createCanvas?(): TtCanvasLike;
   getWindowInfo?(): TtWindowInfoLike;
   getSystemInfoSync?(): TtWindowInfoLike;
+  getMenuButtonBoundingClientRect?(): {
+    readonly left: number;
+    readonly top: number;
+    readonly right: number;
+    readonly bottom: number;
+  };
   createWebAudioContext?(): unknown;
   createInnerAudioContext?(): unknown;
   vibrateShort?(options: { readonly type?: HapticStrength } | HapticStrength): void;
@@ -458,7 +465,22 @@ export class DouyinBridge implements IPlatformBridge {
     const safeBottom = info?.safeArea ? Math.max(0, height - info.safeArea.bottom) : 0;
     this.viewWidth = width;
     this.viewHeight = height;
-    return { width, height, pixelRatio, safeAreaTop: Math.max(0, safeTop), safeAreaBottom: safeBottom };
+    let menuButtonRect: ViewportMetrics['menuButtonRect'];
+    if (typeof this.host.getMenuButtonBoundingClientRect === 'function') {
+      try {
+        menuButtonRect = normalizeMenuButtonRect(this.host.getMenuButtonBoundingClientRect(), width, height);
+      } catch {
+        menuButtonRect = undefined;
+      }
+    }
+    return {
+      width,
+      height,
+      pixelRatio,
+      safeAreaTop: Math.max(0, safeTop),
+      safeAreaBottom: safeBottom,
+      ...(menuButtonRect ? { menuButtonRect } : {}),
+    };
   }
 }
 

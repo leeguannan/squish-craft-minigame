@@ -18,11 +18,14 @@ import type { IPlatformBridge, HapticStrength } from '@squish-craft/platform-ada
 import {
   AUDIO_CHANNELS,
   AUDIO_SYNTH_CALIBRATION,
+  AUDIO_SYNTH_CALIBRATION_SILKY,
   AudioLifecycle,
   CrustVoicePool,
   HapticGate,
   SynthesisPlanner,
+  softenCrustProfile,
   type AudioChannel,
+  type AudioCalibration,
   type AudioLifecyclePhase,
   type AudioRateFrame,
   type AudioSynthContract,
@@ -121,11 +124,15 @@ export interface AudioManifestSlice {
   readonly colorMixRate: number;
 }
 
+export type AudioStyle = 'silky' | 'legacy';
+
 export interface AudioEngineOptions {
   /** Monotonic clock in milliseconds; injectable for deterministic tests. */
   readonly now?: () => number;
   /** Deterministic seed for the noise buffers and crust voice variation. */
   readonly seed?: number;
+  /** Defaults to the M4.1 silky balance; legacy reproduces the pre-M4.1 mix. */
+  readonly audioStyle?: AudioStyle;
 }
 
 export interface AudioDiagnostics {
@@ -151,12 +158,30 @@ export interface AudioDiagnostics {
   readonly hapticsSuppressed: number;
   readonly updateErrors: number;
   readonly nodeCount: number;
+  readonly audioStyle: AudioStyle;
+  readonly calibrationVersion: string;
 }
 
 const WHITE_NOISE_SECONDS = 1.5;
 const CORE_PULSE_VOICES = 3;
-const BAG_FADE_START_MS = AUDIO_SYNTH_CALIBRATION.bagStillFadeMs - AUDIO_SYNTH_CALIBRATION.bagIdleRampMs;
+const BAG_FADE_START_MS = AUDIO_SYNTH_CALIBRATION_SILKY.bagStillFadeMs - AUDIO_SYNTH_CALIBRATION_SILKY.bagIdleRampMs;
 const PULSE_DETUNE: readonly number[] = [0.92, 1.0, 1.09];
+const SILKY_MASTER_GAIN = 0.35;
+const LEGACY_MASTER_GAIN = 1;
+const SILKY_DYNAMICS = Object.freeze({
+  threshold: -4,
+  knee: 12,
+  ratio: 2.5,
+  attack: 0.015,
+  release: 0.25,
+});
+const LEGACY_DYNAMICS = Object.freeze({
+  threshold: -8,
+  knee: 20,
+  ratio: 3,
+  attack: 0.012,
+  release: 0.22,
+});
 
 function clamp(value: number, min: number, max: number): number {
   return value < min ? min : value > max ? max : value;
@@ -219,6 +244,7 @@ interface PulseVoiceNodes {
 interface GraphHandles {
   readonly ctx: GraphContextLike;
   readonly master: GainLike;
+  readonly compressor: CompressorLike | null;
   readonly bagGain: GainLike;
   readonly bagAirGain: GainLike;
   readonly bagFilter: FilterLike;
@@ -287,6 +313,8 @@ export class AudioEngine implements AudioSynthContract {
    */
   private graphStale = false;
   private readonly seed: number;
+  private manifestSlice: AudioManifestSlice;
+  private audioStyle: AudioStyle;
   private disposed = false;
   private hapticsEnabled = true;
   private lastUpdateMs = -1;
@@ -321,21 +349,61 @@ export class AudioEngine implements AudioSynthContract {
       options.now ??
       (perf && typeof perf.now === 'function' ? () => perf.now() : () => Date.now());
     this.seed = options.seed ?? 0x2473a11;
+    this.manifestSlice = manifest;
+    this.audioStyle = options.audioStyle ?? 'silky';
     this.planner = this.makePlanner(manifest);
-    this.crustPool = new CrustVoicePool(AUDIO_SYNTH_CALIBRATION.crustPoolMaxVoices, options.seed ?? 0x51c7c0de);
+    this.crustPool = new CrustVoicePool(this.calibration.crustPoolMaxVoices, options.seed ?? 0x51c7c0de);
     // Never construct AudioContext at page load: browsers and mini-game hosts
     // emit autoplay warnings for a suspended context created before a gesture.
     // The graph is built lazily inside the first synchronous touch gesture.
     this.unsubscribers.push(bridge.onAudioInterruption(this.onAudioInterruption));
   }
 
+  private get calibration(): AudioCalibration {
+    return this.audioStyle === 'legacy' ? AUDIO_SYNTH_CALIBRATION : AUDIO_SYNTH_CALIBRATION_SILKY;
+  }
+
+  /** Active A/B audio branch. Defaults to the M4.1 silky balance. */
+  get currentAudioStyle(): AudioStyle {
+    return this.audioStyle;
+  }
+
   private makePlanner(manifest: AudioManifestSlice): SynthesisPlanner {
-    return new SynthesisPlanner(manifest.bagProfile, manifest.crustPool, manifest.coreProfile, {
-      viscosity: manifest.viscosity,
-      elasticity: manifest.elasticity,
-      stretchCohesion: manifest.stretchCohesion,
-      colorMixRate: manifest.colorMixRate,
-    });
+    return new SynthesisPlanner(
+      manifest.bagProfile,
+      manifest.crustPool,
+      manifest.coreProfile,
+      {
+        viscosity: manifest.viscosity,
+        elasticity: manifest.elasticity,
+        stretchCohesion: manifest.stretchCohesion,
+        colorMixRate: manifest.colorMixRate,
+      },
+      this.calibration,
+    );
+  }
+
+  /**
+   * A/B switch between the M4.1 silky balance and the legacy M0/M2 balance.
+   * The planner, master gain and limiter follow the style; the reserved audio
+   * graph stays allocated, so switching never leaks nodes or re-locks audio.
+   */
+  setAudioStyle(style: AudioStyle): void {
+    if (this.disposed || style === this.audioStyle) return;
+    this.audioStyle = style;
+    this.planner = this.makePlanner(this.manifestSlice);
+    this.crustPool.reset();
+    this.lastCrustRequestMs = 0;
+    const graph = this.graph;
+    if (graph) {
+      this.applyMasterTarget();
+      this.applyDynamics(graph);
+    }
+  }
+
+  private effectiveCrustProfile() {
+    const profile = this.planner.crustProfile;
+    return this.audioStyle === 'legacy' ? profile : softenCrustProfile(profile);
   }
 
   /**
@@ -345,6 +413,7 @@ export class AudioEngine implements AudioSynthContract {
    */
   configure(manifest: AudioManifestSlice): void {
     if (this.disposed) return;
+    this.manifestSlice = manifest;
     this.planner = this.makePlanner(manifest);
     this.crustPool.reset();
     if (this.graph) {
@@ -506,7 +575,7 @@ export class AudioEngine implements AudioSynthContract {
     if (this.disposed || !this.graph) return false;
     if (!this.lifecycle.shouldSound) return false;
     if (Number.isFinite(request.timeMs)) this.lastCrustRequestMs = request.timeMs;
-    const accepted = this.crustPool.tryAdmit(request, this.crustPoolProfile());
+    const accepted = this.crustPool.tryAdmit(request, this.effectiveCrustProfile());
     if (!accepted) return false;
     const slot = this.crustPool.spec.slot;
     const voice = this.graph.crust[slot];
@@ -580,6 +649,8 @@ export class AudioEngine implements AudioSynthContract {
       hapticsSuppressed: this.hapticGate.totalSuppressed,
       updateErrors: this.updateErrors,
       nodeCount: graph ? graph.nodeCount : 0,
+      audioStyle: this.audioStyle,
+      calibrationVersion: this.calibration.version,
     };
   }
 
@@ -640,10 +711,6 @@ export class AudioEngine implements AudioSynthContract {
 
   /* --------------------------------- private ------------------------------ */
 
-  private crustPoolProfile() {
-    return this.planner.crustProfile;
-  }
-
   private buildGraph(bridge: IPlatformBridge, seed: number): GraphHandles | null {
     const raw = bridge.createAudioContext();
     if (!looksLikeAudioContext(raw)) return null;
@@ -651,7 +718,7 @@ export class AudioEngine implements AudioSynthContract {
     const sampleRate = isFiniteNumber(ctx.sampleRate) && ctx.sampleRate > 0 ? ctx.sampleRate : AUDIO_SYNTH_CALIBRATION.sampleRateHz;
     const spec: GraphSpec = {
       bag: this.planner.bagProfile,
-      crust: this.planner.crustProfile,
+      crust: this.effectiveCrustProfile(),
       core: this.planner.coreProfile,
     };
     const random = mulberry32(seed);
@@ -697,19 +764,24 @@ export class AudioEngine implements AudioSynthContract {
     };
     const allSources: BufferSourceLike[] = [];
 
-    // Master bus: quiet headroom gain -> limiter -> destination.
+    // Master bus: quiet headroom gain -> gentle limiter -> destination.
+    // Silky runs at a bedside-friendly 0.35 and a soft 2.5:1 ceiling; the
+    // legacy A/B branch keeps unity gain and the original firmer limiter.
     const master = makeGain();
-    master.gain.value = 1;
+    master.gain.value = this.audioStyle === 'silky' ? SILKY_MASTER_GAIN : LEGACY_MASTER_GAIN;
     let tail: AudioNodeLike = master;
+    let compressorNode: CompressorLike | null = null;
     if (typeof ctx.createDynamicsCompressor === 'function') {
       const compressor = ctx.createDynamicsCompressor();
-      compressor.threshold.value = -10;
-      compressor.knee.value = 16;
-      compressor.ratio.value = 8;
-      compressor.attack.value = 0.002;
-      compressor.release.value = 0.12;
+      const dynamics = this.audioStyle === 'silky' ? SILKY_DYNAMICS : LEGACY_DYNAMICS;
+      compressor.threshold.value = dynamics.threshold;
+      compressor.knee.value = dynamics.knee;
+      compressor.ratio.value = dynamics.ratio;
+      compressor.attack.value = dynamics.attack;
+      compressor.release.value = dynamics.release;
       master.connect(compressor);
       tail = compressor;
+      compressorNode = compressor;
       nodeCount++;
     }
     tail.connect(ctx.destination);
@@ -804,6 +876,7 @@ export class AudioEngine implements AudioSynthContract {
     return {
       ctx,
       master,
+      compressor: compressorNode,
       bagGain,
       bagAirGain,
       bagFilter,
@@ -865,8 +938,23 @@ export class AudioEngine implements AudioSynthContract {
     const graph = this.graph;
     if (!graph) return;
     const t = now ?? graph.ctx.currentTime;
-    const target = this.lifecycle.silent ? 0 : 1;
+    const target = this.lifecycle.silent
+      ? 0
+      : this.audioStyle === 'silky' ? SILKY_MASTER_GAIN : LEGACY_MASTER_GAIN;
     graph.master.gain.setTargetAtTime(target, t, 0.015);
+  }
+
+  /** Move the limiter to the selected style's settings without rebuilding the graph. */
+  private applyDynamics(graph: GraphHandles): void {
+    const compressor = graph.compressor;
+    if (!compressor) return;
+    const dynamics = this.audioStyle === 'silky' ? SILKY_DYNAMICS : LEGACY_DYNAMICS;
+    const now = graph.ctx.currentTime;
+    compressor.threshold.setTargetAtTime(dynamics.threshold, now, 0.02);
+    compressor.knee.setTargetAtTime(dynamics.knee, now, 0.02);
+    compressor.ratio.setTargetAtTime(dynamics.ratio, now, 0.02);
+    compressor.attack.setTargetAtTime(dynamics.attack, now, 0.02);
+    compressor.release.setTargetAtTime(dynamics.release, now, 0.02);
   }
 
   private triggerPulse(graph: GraphHandles, plan: SynthPlan, now: number): void {
@@ -880,8 +968,8 @@ export class AudioEngine implements AudioSynthContract {
         80,
         4000,
       );
-      const peak = Math.min(0.32, plan.coreGain * 0.55 * (0.6 + 0.4 * plan.coreMix));
-      const attack = 0.006;
+      const peak = Math.min(0.16, plan.coreGain * 0.36 * (0.6 + 0.4 * plan.coreMix));
+      const attack = 0.009;
       voice.filter.frequency.cancelScheduledValues(now);
       voice.filter.frequency.setValueAtTime(frequency, now);
       voice.filter.frequency.exponentialRampToValueAtTime(Math.max(80, frequency * 0.62), now + decaySec);
@@ -899,10 +987,11 @@ export class AudioEngine implements AudioSynthContract {
 
   private fireCrustVoice(voice: CrustVoiceNodes, spec: CrustVoiceSpec, now: number): void {
     const t = now;
-    const attackSec = AUDIO_SYNTH_CALIBRATION.crustVoiceAttackMs / 1000;
+    const attackSec = this.calibration.crustVoiceAttackMs / 1000;
+    const releaseSec = this.calibration.crustVoiceReleaseMs / 1000;
     const decaySec = Math.max(0.012, spec.decayMs / 1000);
     const bodyDecaySec = decaySec * 1.6;
-    const endSec = Math.max(attackSec + decaySec + 0.008, attackSec + bodyDecaySec + 0.01);
+    const endSec = Math.max(attackSec + decaySec + releaseSec, attackSec + bodyDecaySec + releaseSec);
     if (voice.panner) voice.panner.pan.setValueAtTime(spec.pan, t);
 
     voice.highFilter.frequency.cancelScheduledValues(t);
@@ -913,7 +1002,7 @@ export class AudioEngine implements AudioSynthContract {
     high.setValueAtTime(0.0001, t);
     high.linearRampToValueAtTime(Math.max(0.0002, spec.gain), t + attackSec);
     high.exponentialRampToValueAtTime(Math.max(0.0004, spec.gain * 0.0015), t + attackSec + decaySec);
-    high.linearRampToValueAtTime(0, t + attackSec + decaySec + 0.008);
+    high.linearRampToValueAtTime(0, t + attackSec + decaySec + releaseSec);
 
     voice.bodyFilter.frequency.cancelScheduledValues(t);
     voice.bodyFilter.frequency.setValueAtTime(spec.bodyHz, t);
@@ -924,7 +1013,7 @@ export class AudioEngine implements AudioSynthContract {
     body.setValueAtTime(0.0001, t);
     body.linearRampToValueAtTime(bodyPeak, t + attackSec);
     body.exponentialRampToValueAtTime(Math.max(0.0004, bodyPeak * 0.0015), t + attackSec + bodyDecaySec);
-    body.linearRampToValueAtTime(0, t + attackSec + bodyDecaySec + 0.01);
+    body.linearRampToValueAtTime(0, t + attackSec + bodyDecaySec + releaseSec);
     // Keep the reservation bounded to the scheduled envelope; pool.reservation was checked earlier.
     if (!Number.isFinite(endSec)) throw new Error('invalid crust envelope');
   }

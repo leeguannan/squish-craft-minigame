@@ -12,6 +12,22 @@ export type AudioChannel = (typeof AUDIO_CHANNELS)[number];
 
 export type HapticStrength = 'light' | 'medium' | 'heavy';
 
+export interface AudioCalibration {
+  readonly version: string;
+  readonly sampleRateHz: number;
+  readonly bagStillFadeMs: number;
+  readonly bagIdleRampMs: number;
+  readonly crustPoolMinIntervalMs: number;
+  readonly crustPoolMaxVoices: number;
+  readonly crustVoiceAttackMs: number;
+  readonly crustVoiceReleaseMs: number;
+  readonly bagGain: Readonly<{ speedMin: number; speedMax: number; maxGain: number }>;
+  readonly bagPlaybackRate: Readonly<{ base: number; speedPerUnit: number; min: number; max: number }>;
+  readonly bagFilterHz: Readonly<{ min: number; max: number }>;
+  readonly coreGain: Readonly<{ maxGain: number; smoothingMs: number }>;
+  readonly hapticCooldownMs: Readonly<Record<HapticStrength, number>>;
+}
+
 export const AUDIO_SYNTH_CALIBRATION = Object.freeze({
   version: 'm0-contract-1',
   sampleRateHz: 22050,
@@ -25,6 +41,28 @@ export const AUDIO_SYNTH_CALIBRATION = Object.freeze({
   bagPlaybackRate: Object.freeze({ base: 0.88, speedPerUnit: 0.35, min: 0.85, max: 1.22 }),
   bagFilterHz: Object.freeze({ min: 1800, max: 5200 }),
   coreGain: Object.freeze({ maxGain: 0.62, smoothingMs: 28 }),
+  hapticCooldownMs: Object.freeze({ light: 140, medium: 90, heavy: 75 } as const),
+});
+
+/**
+ * M4.1 "silky" calibration, selected by default in the engine. The original
+ * M0/M2 table above stays untouched as the reproducible legacy A/B branch.
+ * Only perceptual ranges change; the 80 ms bag still-fade and the 35 ms /
+ * six-voice crust budget remain identical on both branches.
+ */
+export const AUDIO_SYNTH_CALIBRATION_SILKY: AudioCalibration = Object.freeze({
+  version: 'm41-silky-2',
+  sampleRateHz: 22050,
+  bagStillFadeMs: 80,
+  bagIdleRampMs: 12,
+  crustPoolMinIntervalMs: 35,
+  crustPoolMaxVoices: 6,
+  crustVoiceAttackMs: 5,
+  crustVoiceReleaseMs: 46,
+  bagGain: Object.freeze({ speedMin: 0.02, speedMax: 0.55, maxGain: 0.62 }),
+  bagPlaybackRate: Object.freeze({ base: 0.88, speedPerUnit: 0.22, min: 0.86, max: 1.12 }),
+  bagFilterHz: Object.freeze({ min: 650, max: 2200 }),
+  coreGain: Object.freeze({ maxGain: 0.56, smoothingMs: 36 }),
   hapticCooldownMs: Object.freeze({ light: 140, medium: 90, heavy: 75 } as const),
 });
 
@@ -76,32 +114,49 @@ function smoothstep(edge0: number, edge1: number, value: number): number {
 }
 
 /** Bag crinkle gain follows touch/strain speed and is zero at rest. */
-export function bagGainForSpeed(speed: number): number {
-  const { speedMin, speedMax, maxGain } = AUDIO_SYNTH_CALIBRATION.bagGain;
+export function bagGainForSpeedWith(speed: number, calibration: AudioCalibration): number {
+  const { speedMin, speedMax, maxGain } = calibration.bagGain;
   return smoothstep(speedMin, speedMax, speed) * maxGain;
 }
 
-export function bagPlaybackRateForSpeed(speed: number): number {
-  const { base, speedPerUnit, min, max } = AUDIO_SYNTH_CALIBRATION.bagPlaybackRate;
+export function bagGainForSpeed(speed: number): number {
+  return bagGainForSpeedWith(speed, AUDIO_SYNTH_CALIBRATION);
+}
+
+export function bagPlaybackRateForSpeedWith(speed: number, calibration: AudioCalibration): number {
+  const { base, speedPerUnit, min, max } = calibration.bagPlaybackRate;
   return clamp(base + clamp(speed, 0, 1) * speedPerUnit, min, max);
 }
 
-export function bagFilterCutoffHz(speed: number): number {
-  const { min, max } = AUDIO_SYNTH_CALIBRATION.bagFilterHz;
+export function bagPlaybackRateForSpeed(speed: number): number {
+  return bagPlaybackRateForSpeedWith(speed, AUDIO_SYNTH_CALIBRATION);
+}
+
+export function bagFilterCutoffHzWith(speed: number, calibration: AudioCalibration): number {
+  const { min, max } = calibration.bagFilterHz;
   return min + (max - min) * smoothstep(0.02, 0.6, speed);
 }
 
+export function bagFilterCutoffHz(speed: number): number {
+  return bagFilterCutoffHzWith(speed, AUDIO_SYNTH_CALIBRATION);
+}
+
 /**
- * Envelope for the still-fade rule: once stillMs reaches the 80 ms budget the
- * bag channel has reached exactly zero and stays there until motion resumes.
+ * Envelope for the still-fade rule: once stillMs reaches the calibration's
+ * fade budget the bag channel is exactly zero until motion resumes. Both the
+ * legacy and silky calibrations use 80 ms.
  */
-export function bagStillEnvelope(stillMs: number): number {
+export function bagStillEnvelopeWith(stillMs: number, calibration: AudioCalibration): number {
   if (stillMs <= 0) return 1;
-  const fadeStart = AUDIO_SYNTH_CALIBRATION.bagStillFadeMs - AUDIO_SYNTH_CALIBRATION.bagIdleRampMs;
-  if (stillMs >= AUDIO_SYNTH_CALIBRATION.bagStillFadeMs) return 0;
+  const fadeStart = calibration.bagStillFadeMs - calibration.bagIdleRampMs;
+  if (stillMs >= calibration.bagStillFadeMs) return 0;
   if (stillMs <= fadeStart) return 1;
-  const t = (stillMs - fadeStart) / (AUDIO_SYNTH_CALIBRATION.bagStillFadeMs - fadeStart);
+  const t = (stillMs - fadeStart) / (calibration.bagStillFadeMs - fadeStart);
   return 1 - t;
+}
+
+export function bagStillEnvelope(stillMs: number): number {
+  return bagStillEnvelopeWith(stillMs, AUDIO_SYNTH_CALIBRATION);
 }
 
 export function hapticCooldownMs(strength: HapticStrength): number {

@@ -10,6 +10,8 @@ interface Point {
 export interface CrustEllipse {
   readonly halfW: number;
   readonly halfH: number;
+  /** Superellipse exponent; defaults to 2 (pure ellipse). */
+  readonly exponent?: number;
 }
 
 /** Compact renderer-facing topology. All arrays are owned by the physics instance. */
@@ -150,20 +152,30 @@ export function buildCrustTopology(
   }
   const halfW = ellipse ? ellipse.halfW : width * 0.5;
   const halfH = ellipse ? ellipse.halfH : height * 0.5;
+  const exponent = ellipse?.exponent ?? 2;
   let boundary: Point[];
   if (ellipse) {
     boundary = [];
     const segments = 72;
+    const power = 2 / exponent;
     for (let i = 0; i < segments; i++) {
       const a = (i / segments) * Math.PI * 2;
-      boundary.push({ x: Math.cos(a) * halfW, y: Math.sin(a) * halfH });
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      boundary.push({
+        x: Math.sign(ca) * Math.pow(Math.abs(ca), power) * halfW,
+        y: Math.sign(sa) * Math.pow(Math.abs(sa), power) * halfH,
+      });
     }
   } else {
     boundary = createRoundedBoxPolygon(halfW, halfH, cornerRadius, 6);
   }
   const inside = (x: number, y: number, margin: number): boolean => {
     if (ellipse) {
-      const q = Math.sqrt((x * x) / (halfW * halfW) + (y * y) / (halfH * halfH));
+      const q = Math.pow(
+        Math.pow(Math.abs(x / halfW), exponent) + Math.pow(Math.abs(y / halfH), exponent),
+        1 / exponent,
+      );
       return q < 1 - margin;
     }
     return sdRoundedBox(x, y, halfW, halfH, cornerRadius) < -margin;

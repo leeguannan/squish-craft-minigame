@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import type { IPlatformBridge } from '@squish-craft/platform-adapters';
+import type { IPlatformBridge, MenuButtonRect } from '@squish-craft/platform-adapters';
+import { HEADER_HEIGHT, HEADER_TOP_MARGIN, headerTopFor } from './safeLayout';
 
 /* ------------------------------------------------------------------ types */
 
@@ -23,6 +24,7 @@ export interface UiSnapshot {
   readonly name: string;
   readonly hapticOn: boolean;
   readonly muted: boolean;
+  readonly audioStyle: 'silky' | 'legacy';
 }
 
 export interface UiDialog {
@@ -60,6 +62,7 @@ type UiHit =
   | 'catalog_close'
   | 'catalog_mute'
   | 'catalog_diy'
+  | 'catalog_audio'
   | 'dialog_confirm'
   | 'dialog_cancel'
   | 'diy_apply'
@@ -172,6 +175,7 @@ export class GameUi {
   private height = 1;
   private safeTop = 0;
   private safeBottom = 0;
+  private menuButtonRect: MenuButtonRect | null = null;
   private pixelScale = 2;
   private released = false;
   private dirty = true;
@@ -184,6 +188,7 @@ export class GameUi {
     name: '',
     hapticOn: true,
     muted: false,
+    audioStyle: 'silky',
   };
   private catalogOpen = false;
   private cards: readonly CatalogCard[] = [];
@@ -202,6 +207,7 @@ export class GameUi {
   private rectClose: Rect | null = null;
   private rectMute: Rect | null = null;
   private rectDiy: Rect | null = null;
+  private rectAudio: Rect | null = null;
   private rectConfirm: Rect | null = null;
   private rectCancel: Rect | null = null;
   private rectDiyApply: Rect | null = null;
@@ -238,12 +244,23 @@ export class GameUi {
 
   /* -------------------------------------------------------------- layout */
 
-  resize(cssWidth: number, cssHeight: number, safeTop: number, safeBottom: number): void {
+  resize(
+    cssWidth: number,
+    cssHeight: number,
+    safeTop: number,
+    safeBottom: number,
+    menuButtonRect: MenuButtonRect | null = null,
+  ): void {
     if (this.released) return;
     this.width = Math.max(1, cssWidth);
     this.height = Math.max(1, cssHeight);
     this.safeTop = Math.max(0, Number.isFinite(safeTop) ? safeTop : 0);
     this.safeBottom = Math.max(0, Number.isFinite(safeBottom) ? safeBottom : 0);
+    const rect = menuButtonRect;
+    this.menuButtonRect =
+      rect && [rect.left, rect.top, rect.right, rect.bottom].every(Number.isFinite)
+        ? { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }
+        : null;
     const scale = Math.min(2, Math.max(1, Math.min(2048 / this.width, 2048 / this.height)));
     this.pixelScale = scale;
     const w = Math.max(1, Math.round(this.width * scale));
@@ -267,7 +284,8 @@ export class GameUi {
       s.indexTotal === next.indexTotal &&
       s.name === next.name &&
       s.hapticOn === next.hapticOn &&
-      s.muted === next.muted
+      s.muted === next.muted &&
+      s.audioStyle === next.audioStyle
     ) {
       return;
     }
@@ -361,9 +379,9 @@ export class GameUi {
   }
 
   private headerMetrics(): { leftW: number; rightW: number; top: number; h: number } {
-    const top = this.safeTop + 10;
+    const top = headerTopFor(this.safeTop, this.width, this.height, this.menuButtonRect);
     const compact = this.width < 360;
-    return { leftW: compact ? 96 : 110, rightW: compact ? 82 : 92, top, h: 36 };
+    return { leftW: compact ? 96 : 110, rightW: compact ? 82 : 92, top, h: HEADER_HEIGHT };
   }
 
   hitTest(nx: number, ny: number): UiHit | null {
@@ -389,6 +407,7 @@ export class GameUi {
       if (inside(this.rectClose, px, py)) return 'catalog_close';
       if (inside(this.rectMute, px, py)) return 'catalog_mute';
       if (inside(this.rectDiy, px, py)) return 'catalog_diy';
+      if (inside(this.rectAudio, px, py)) return 'catalog_audio';
       for (let i = 0; i < this.rectCards.length; i++) {
         const entry = this.rectCards[i]!;
         if (inside(entry.rect, px, py)) return `card:${entry.id}`;
@@ -507,7 +526,7 @@ export class GameUi {
     const s = this.snapshot;
     const px = 10;
     const pw = w - 20;
-    const pTop = this.safeTop + 50;
+    const pTop = Math.max(this.safeTop + 50, this.headerMetrics().top + HEADER_HEIGHT + HEADER_TOP_MARGIN);
     const pBottom = h - Math.max(14, this.safeBottom + 12);
     const ph = Math.max(240, pBottom - pTop);
 
@@ -566,10 +585,24 @@ export class GameUi {
     ctx.fillText(s.muted ? '音效 · 关' : '音效 · 开', muteX + muteW / 2, closeY + closeSize / 2 + 0.5);
     this.rectMute = { x: muteX, y: closeY, w: muteW, h: closeSize };
 
+    // A/B sound style chip: default silky balance vs the legacy mix.
+    const audioW = 112;
+    const audioH = 24;
+    const audioX = px + 18;
+    const audioY = pTop + 58;
+    const legacy = s.audioStyle === 'legacy';
+    fillRound(ctx, audioX, audioY, audioW, audioH, 12, legacy ? 'rgba(86, 55, 32, 0.10)' : 'rgba(196, 116, 44, 0.14)', 'rgba(133, 77, 28, 0.30)', 1);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = legacy ? '#76583e' : '#7a4518';
+    ctx.font = `700 11.5px ${DISPLAY_FONT}`;
+    ctx.fillText(legacy ? '声音 · 标准' : '声音 · 轻柔', audioX + audioW / 2, audioY + audioH / 2 + 0.5);
+    this.rectAudio = { x: audioX, y: audioY, w: audioW, h: audioH };
+
     // Grid of 12 cards.
     const pad = 12;
     const gap = 8;
-    const gridTop = pTop + 62;
+    const gridTop = pTop + 90;
     const gridBottom = pTop + ph - 12;
     const cols = 2;
     const rows = Math.max(1, Math.ceil(this.cards.length / cols));

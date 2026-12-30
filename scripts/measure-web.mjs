@@ -25,6 +25,10 @@ const UNLOCKED_SCREENSHOT = join(REPORT_DIR, 'web-unlocked.png');
 const DIY_SCREENSHOT = join(REPORT_DIR, 'web-diy.png');
 const SOFT_SCREENSHOT = join(REPORT_DIR, 'web-soft.png');
 const MIX_SCREENSHOT = join(REPORT_DIR, 'web-mixin.png');
+const MOCHI_SCREENSHOT = join(REPORT_DIR, 'web-mochi.png');
+const BRICK_SCREENSHOT = join(REPORT_DIR, 'web-brick.png');
+const BRICK_SEAL_SCREENSHOT = join(REPORT_DIR, 'web-brick-seal.png');
+const CUP_SCREENSHOT = join(REPORT_DIR, 'web-cup.png');
 const PLAYTHROUGH_VIDEO = join(REPORT_DIR, 'm1-playthrough.webm');
 const REPORT = join(REPORT_DIR, 'web-measure.json');
 const VIEWPORT = { width: 430, height: 932, deviceScaleFactor: Number(process.env.MEASURE_DSF ?? 2), mobile: true };
@@ -207,6 +211,7 @@ async function main() {
       const gl = renderer.getContext();
       const debug = gl.getExtension('WEBGL_debug_renderer_info');
       return JSON.stringify({
+        shape: game.physics.bodyShape ?? null,
         metrics: game.metrics,
         diagnostics: game.diagnostics(),
         gl: {
@@ -459,10 +464,11 @@ async function main() {
     };
     const m3Expression = `JSON.stringify((()=>{const g=window.__squishGame; const p=g.progressSnapshot; const d=g.diagnostics(); const ui=g.ui; return {
       catalogOpen: ui.isCatalogOpen, openDialog: ui.openDialog ? { kind: ui.openDialog.kind, skuId: ui.openDialog.skuId, confirmLabel: ui.openDialog.confirmLabel } : null,
-      unlocked: Array.from(p.unlockedSkuIds), selected: p.selectedSkuId, muted: p.muted, haptics: p.hapticsEnabled,
+      unlocked: Array.from(p.unlockedSkuIds), selected: p.selectedSkuId, muted: p.muted, haptics: p.hapticsEnabled, audioStyle: p.audioStyle,
       skuId: g.metrics.skuId, cards: (ui.rectCards || []).length, runtimeErrors: d.runtimeErrors ?? null,
       target: d.target, audioConfigured: Boolean(d.audio), collected: g.catalogCards().filter((card) => card.unlocked).length,
-      audio: d.audio ? { available: d.audio.available, contextState: d.audio.contextState, unlocked: d.audio.unlocked, phase: d.audio.phase } : null,
+      audio: d.audio ? { available: d.audio.available, contextState: d.audio.contextState, unlocked: d.audio.unlocked, phase: d.audio.phase, audioStyle: d.audio.audioStyle, calibrationVersion: d.audio.calibrationVersion } : null,
+      shape: g.physics.bodyShape ?? null, shapeExponent: g.physics.bodyExponent ?? null, shapeTaper: g.physics.bodyTaper ?? null,
       total: g.catalogCards().length,
       shardsTotal: g.metrics.shardsTotal, shardsDetached: g.metrics.shardsDetached,
       activePointers: g.metrics.activePointers, lastGesture: g.metrics.lastGesture,
@@ -532,7 +538,11 @@ async function main() {
     const m3SoftSwitch = await switchToSku('pure_milk_brick', 112);
     m3.steps.softSwitch = m3SoftSwitch;
     if (m3SoftSwitch) {
-      await sleep(350);
+      // Let the 1.4 s "开捏" toast clear before capturing the rest seal.
+      await sleep(1550);
+      const sealImage = await send('Page.captureScreenshot', { format: 'png', fromSurface: true });
+      writeFileSync(BRICK_SEAL_SCREENSHOT, Buffer.from(sealImage.data, 'base64'));
+      m3.screenshots.brickSeal = BRICK_SEAL_SCREENSHOT;
       await touch('touchStart', [[115, 505, 113], [315, 505, 114]]);
       await sleep(140);
       await touch('touchMove', [[70, 505, 113], [360, 505, 114]]);
@@ -540,17 +550,84 @@ async function main() {
       m3.steps.softPinch = await m3State();
       const softImage = await send('Page.captureScreenshot', { format: 'png', fromSurface: true });
       writeFileSync(SOFT_SCREENSHOT, Buffer.from(softImage.data, 'base64'));
+      writeFileSync(BRICK_SCREENSHOT, Buffer.from(softImage.data, 'base64'));
       m3.screenshots.soft = SOFT_SCREENSHOT;
+      m3.screenshots.brick = BRICK_SCREENSHOT;
       await touch('touchEnd', []);
       await sleep(420);
     }
+    const m41 = { screenshots: {}, steps: {} };
     const m3MixSwitch = await switchToSku('boba_milk_tea', 116);
     m3.steps.mixSwitch = m3MixSwitch;
     if (m3MixSwitch) {
-      await sleep(350);
+      await sleep(1050);
       const mixImage = await send('Page.captureScreenshot', { format: 'png', fromSurface: true });
       writeFileSync(MIX_SCREENSHOT, Buffer.from(mixImage.data, 'base64'));
+      writeFileSync(CUP_SCREENSHOT, Buffer.from(mixImage.data, 'base64'));
       m3.screenshots.mix = MIX_SCREENSHOT;
+      m3.screenshots.cup = CUP_SCREENSHOT;
+    }
+    // ---------------- M4.1: four-prototype silhouettes, feel and sound A/B ----------------
+    const m41Physics = async () => evaluate(`(() => {
+      const g = window.__squishGame; const p = g.physics; let minH = Infinity, maxH = -Infinity;
+      for (let i = 0; i < p.heightField.length; i++) { const h = p.heightField[i]; if (h < minH) minH = h; if (h > maxH) maxH = h; }
+      let moved = 0; for (let i = 0; i < p.nodeCount; i++) { if (p.flowX[i] !== 0 || p.flowY[i] !== 0) moved++; }
+      return JSON.stringify({ shape: p.bodyShape, exponent: p.bodyExponent, taper: p.bodyTaper, minH, maxH, maxOffset: p.getMaxOffset(), moved, shardsDetached: p.detachedCount, volumeError: p.volumeError });
+    })()`).then((raw) => JSON.parse(raw));
+    m41.steps.cup = await m41Physics().catch(() => null);
+    const mochiSwitch = await switchToSku('red_bean_mochi', 120);
+    m41.steps.mochiSwitch = mochiSwitch;
+    if (mochiSwitch) {
+      await sleep(900);
+      m41.steps.mochiRest = await m41Physics();
+      await touch('touchStart', [[125, 520, 122], [305, 520, 123]]);
+      await sleep(130);
+      await touch('touchMove', [[75, 520, 122], [355, 520, 123]]);
+      await sleep(320);
+      m41.steps.mochiPinch = await m41Physics();
+      const mochiShot = await send('Page.captureScreenshot', { format: 'png', fromSurface: true });
+      writeFileSync(MOCHI_SCREENSHOT, Buffer.from(mochiShot.data, 'base64'));
+      m41.screenshots.mochi = MOCHI_SCREENSHOT;
+      await touch('touchEnd', []);
+      await sleep(380);
+    }
+    // Sound style chip: default is silky (M4.1); toggling selects legacy, persists across reload, then returns to silky.
+    const m41OpenCatalog = await uiRect('window.__squishGame.ui.rectCatalog');
+    if (m41OpenCatalog) await tapAt(m41OpenCatalog.x, m41OpenCatalog.y, 124);
+    m41.steps.soundBefore = await m3State();
+    const m41AudioRect = await uiRect('window.__squishGame.ui.rectAudio');
+    m41.steps.audioRect = m41AudioRect;
+    if (m41AudioRect) {
+      await tapAt(m41AudioRect.x, m41AudioRect.y, 125);
+      m41.steps.soundToggled = await m3State();
+      await sleep(300);
+      const audioShot = await send('Page.captureScreenshot', { format: 'png', fromSurface: true });
+      m41.screenshots.audio = join(REPORT_DIR, 'web-audio-style.png');
+      writeFileSync(m41.screenshots.audio, Buffer.from(audioShot.data, 'base64'));
+      const m41Close = await uiRect('window.__squishGame.ui.rectClose');
+      if (m41Close) await tapAt(m41Close.x, m41Close.y, 126);
+      await sleep(350);
+      await send('Page.navigate', { url: `http://127.0.0.1:${address.port}/?clean=1` });
+      await sleep(500);
+      let audioReloadReady = false;
+      for (let attempt = 0; attempt < 80; attempt++) {
+        try {
+          audioReloadReady = await evaluate('Boolean(window.__squishGame && window.__squishGame.isRunning)');
+          if (audioReloadReady) break;
+        } catch { /* navigation in flight */ }
+        await sleep(100);
+      }
+      await grantUserActivation();
+      await sleep(450);
+      m41.steps.soundReloaded = await m3State();
+      // Restore the default silky preference through the same chip.
+      const m41OpenAgain = await uiRect('window.__squishGame.ui.rectCatalog');
+      if (m41OpenAgain) await tapAt(m41OpenAgain.x, m41OpenAgain.y, 127);
+      const m41AudioAgain = await uiRect('window.__squishGame.ui.rectAudio');
+      if (m41AudioAgain) await tapAt(m41AudioAgain.x, m41AudioAgain.y, 128);
+      m41.steps.soundRestored = await m3State();
+      const m41CloseAgain = await uiRect('window.__squishGame.ui.rectClose');
+      if (m41CloseAgain) await tapAt(m41CloseAgain.x, m41CloseAgain.y, 129);
     }
     // Haptics toggle off and back on.
     const m3Haptics = await uiRect('window.__squishGame.ui.rectHaptics');
@@ -595,6 +672,30 @@ async function main() {
       audioContextRunningAfterGesture: m3.steps.softPinch?.audio?.contextState === 'running'
         && m3.steps.mixSwitch?.audio?.contextState === 'running'
         && m3.steps.mixSwitch?.audio?.unlocked === true,
+    };
+    const m41Checks = {
+      fourPrototypeSilhouettesDataDriven: before.shape === 'egg'
+        && m41.steps.soundBefore?.shape === 'mochi'
+        && m41.steps.soundBefore?.shapeExponent === 1.8
+        && m41.steps.mochiPinch?.shape === 'mochi'
+        && m3.steps.softPinch?.shape === 'brick'
+        && m41.steps.cup?.shape === 'cup'
+        && m41.steps.cup?.taper > 0.1,
+      mochiPinchMovesAndVolumeSafe: m41.steps.mochiRest?.maxOffset === 0
+        && m41.steps.mochiPinch?.maxOffset > 0.05
+        && m41.steps.mochiPinch?.moved > 100
+        && m41.steps.mochiPinch?.shardsDetached === 0
+        && Math.abs(m41.steps.mochiPinch?.volumeError ?? 1) < 1e-5,
+      soundStyleDefaultsSilkyAndTogglesToLegacy: m41.steps.soundBefore?.audioStyle === 'silky'
+        && m41.steps.soundBefore?.audio?.audioStyle === 'silky'
+        && m41.steps.soundBefore?.audio?.calibrationVersion === 'm41-silky-2'
+        && m41.steps.soundToggled?.audioStyle === 'legacy'
+        && m41.steps.soundToggled?.audio?.audioStyle === 'legacy'
+        && m41.steps.soundToggled?.audio?.calibrationVersion === 'm0-contract-1',
+      soundStylePersistsAcrossReloadAndRestores: m41.steps.soundReloaded?.audioStyle === 'legacy'
+        && m41.steps.soundReloaded?.audio?.calibrationVersion === 'm0-contract-1'
+        && m41.steps.soundRestored?.audioStyle === 'silky'
+        && m41.steps.soundRestored?.audio?.calibrationVersion === 'm41-silky-2',
     };
     // M4: opt-in stage-2 adaptive render-scale regression. Default product builds keep it off;
     // this pageload explicitly enables the configuration switch (`?adaptiveDpr=1`) and samples
@@ -856,6 +957,7 @@ async function main() {
       pressureScreenshotsUseLiveGestures: gestureScreenshotsReal,
       ...m3Checks,
       ...m4Checks,
+      ...m41Checks,
     };
     report = {
       ok: Object.values(checks).every(Boolean),
@@ -886,6 +988,7 @@ async function main() {
       screenshotTelemetry,
       m3,
       m4: { metrics: { qualityTier: before.metrics.qualityTier, effectiveRenderDpr: before.metrics.effectiveRenderDpr, drawingBuffer:[before.metrics.drawingBufferWidth, before.metrics.drawingBufferHeight], audioBackend: before.metrics.audioBackend, adaptiveRenderScale: before.metrics.adaptiveRenderScale }, debugCards: before.debugCards, adaptiveProbe, adaptiveRecoveredAtFloor },
+      m41: { steps: m41.steps, screenshots: m41.screenshots, checks: m41Checks },
       domOverlay: afterPinchMove.domOverlay,
       resetDomOverlay: afterReset.domOverlay,
     };
