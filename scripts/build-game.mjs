@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { build as esbuild } from 'esbuild';
-import { cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
@@ -116,6 +116,36 @@ async function writeReport(name, report) {
   await writeFile(join(reportDir, name), `${JSON.stringify(report, null, 2)}\n`);
 }
 
+/**
+ * Every native subpackage root must contain the entry file its host loads.
+ * WeChat (reported on base library 3.18.3) and Douyin reject game.json when a
+ * declared directory subpackage root has no game.js entry:
+ *   未找到 ["subpackages"][i]["root"] 对应的 /skus/<id>/game.js 文件
+ * Validate the exact table written to game.json so a packaging regression
+ * can never produce an importable-looking but broken mini-game bundle.
+ */
+async function assertSubpackageEntryFiles(outDir, subpackages, label) {
+  if (!Array.isArray(subpackages) || subpackages.length === 0) {
+    throw new Error(`${label} game.json declares no subpackages`);
+  }
+  for (const entry of subpackages) {
+    const root = typeof entry?.root === 'string' ? entry.root.replace(/^\/+|\/+$/g, '') : '';
+    if (!root || root.includes('..')) {
+      throw new Error(`${label} game.json has an invalid subpackage root: ${JSON.stringify(entry?.root)}`);
+    }
+    const entryPath = join(outDir, root, 'game.js');
+    let info = null;
+    try {
+      info = await stat(entryPath);
+    } catch {
+      // reported below with the concrete path
+    }
+    if (!info || !info.isFile() || info.size <= 0) {
+      throw new Error(`${label} game.json subpackage "${entry.name}" root "${entry.root}" is missing ${root}/game.js`);
+    }
+  }
+}
+
 async function buildWeb() {
   const { build: viteBuild } = await import('vite');
   await viteBuild({ configFile: join(root, 'apps/minigame/vite.config.ts'), logLevel: 'info' });
@@ -199,6 +229,10 @@ async function buildMini(name, marker) {
     const destination = join(outDir, 'skus', item.id, 'manifest.json');
     await mkdir(dirname(destination), { recursive: true });
     await cp(source, destination);
+    // WeChat/Douyin directory subpackages require an entry file at <root>/game.js.
+    // It is intentionally empty (a single comment): all SKU logic stays in the
+    // main bundle and switches data-driven after loadSubpackage() resolves.
+    await writeFile(join(outDir, 'skus', item.id, 'game.js'), `// Subpackage entry for ${item.id}\n`, 'utf8');
     subpackages.push({ name: `sku_${item.id}`, root: `skus/${item.id}/` });
     const packaged = await measure(await listFiles(join(outDir, 'skus', item.id)));
     if (packaged.rawBytes > payload.limitBytes || packaged.gzipBytes > payload.limitBytes || packaged.rawBytes > SKU_BUDGET_LIMIT_BYTES) {
@@ -208,13 +242,18 @@ async function buildMini(name, marker) {
   }
   const mainSkuIds = catalog.items.filter((item) => item.placement === 'main').map((item) => item.id);
   if (mainSkuIds.length !== 2) throw new Error(`Main package must carry exactly two free SKUs, found ${mainSkuIds.length}`);
+  // WeChat's game.json uses `subpackages`; Douyin's official schema uses
+  // camelCase `subPackages` for the same table. Harmony/Xiaomi keep the
+  // existing lowercase field. The array itself is identical on every target.
+  const subpackageField = name === 'tt' ? 'subPackages' : 'subpackages';
   const gameJson = {
     deviceOrientation: 'portrait',
     showStatusBar: false,
     networkTimeout: { request: 10000, connectSocket: 10000, uploadFile: 10000, downloadFile: 10000 },
-    subpackages,
+    [subpackageField]: subpackages,
   };
   await writeFile(join(outDir, 'game.json'), `${JSON.stringify(gameJson, null, 2)}\n`);
+  await assertSubpackageEntryFiles(outDir, gameJson[subpackageField], name);
   const allFiles = await listFiles(outDir);
   const skuPrefix = `skus${process.platform === 'win32' ? '\\' : '/'}`;
   const mainFiles = allFiles.filter((file) => !relative(outDir, file).startsWith(skuPrefix));
@@ -234,6 +273,7 @@ async function buildMini(name, marker) {
     mainPackage: main,
     mainSkuIds,
     subpackages: { count: subpackages.length, total: subpackageMeasurement },
+    subpackageField,
     totalPackage,
     totalPackageLimitMb: 30,
     officialMainPackageHardLimitMb: 4,
