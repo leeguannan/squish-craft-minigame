@@ -13,15 +13,21 @@
     "sealPattern": "rippled_vacuum",
     "wrinkleIntensity": 0.84
   },
+  "shape": {
+    "kind": "egg",
+    "aspect": 0.9,
+    "cornerRatio": 1,
+    "dome": 0.42
+  },
   "physics": {
     "hasCrust": true,
     "crustShardCount": 60,
     "crustFractureThreshold": 0.45,
-    "viscosity": 0.48,
-    "elasticity": 0.2,
-    "reboundHalfLifeSec": 2.8,
+    "viscosity": 0.44,
+    "elasticity": 0.18,
+    "reboundHalfLifeSec": 3.0,
     "stretchCohesion": 0.88,
-    "colorMixRate": 0.58
+    "colorMixRate": 0.62
   },
   "particles": {
     "type": "charred_skin_crumbs",

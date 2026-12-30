@@ -13,15 +13,21 @@
     "sealPattern": "smooth_clear",
     "wrinkleIntensity": 0.76
   },
+  "shape": {
+    "kind": "mochi",
+    "aspect": 1.18,
+    "cornerRatio": 1,
+    "dome": 0.24
+  },
   "physics": {
     "hasCrust": true,
     "crustShardCount": 48,
-    "crustFractureThreshold": 0.28,
-    "viscosity": 0.2,
-    "elasticity": 0.48,
-    "reboundHalfLifeSec": 1.4,
-    "stretchCohesion": 0.4,
-    "colorMixRate": 0.7
+    "crustFractureThreshold": 0.3,
+    "viscosity": 0.07,
+    "elasticity": 0.1,
+    "reboundHalfLifeSec": 5.6,
+    "stretchCohesion": 0.62,
+    "colorMixRate": 0.78
   },
   "particles": {
     "type": "black_pepper",

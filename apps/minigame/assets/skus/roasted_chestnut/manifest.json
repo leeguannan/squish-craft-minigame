@@ -13,15 +13,21 @@
     "sealPattern": "heat_sealed",
     "wrinkleIntensity": 0.86
   },
+  "shape": {
+    "kind": "egg",
+    "aspect": 0.94,
+    "cornerRatio": 1,
+    "dome": 0.4
+  },
   "physics": {
     "hasCrust": true,
     "crustShardCount": 56,
     "crustFractureThreshold": 0.46,
-    "viscosity": 0.62,
-    "elasticity": 0.22,
-    "reboundHalfLifeSec": 2.6,
-    "stretchCohesion": 0.35,
-    "colorMixRate": 0.42
+    "viscosity": 0.6,
+    "elasticity": 0.24,
+    "reboundHalfLifeSec": 3.2,
+    "stretchCohesion": 0.38,
+    "colorMixRate": 0.45
   },
   "particles": {
     "type": "osmanthus_caramel",

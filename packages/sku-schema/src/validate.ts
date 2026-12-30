@@ -6,6 +6,7 @@ import {
   type ValidationIssue,
   type ValidationResult,
 } from './types';
+import { SKU_BODY_SHAPES } from './shape';
 
 const ID_PATTERN = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
 const TOKEN_PATTERN = /^[a-z][a-z0-9_]*$/;
@@ -129,6 +130,21 @@ function validateBagStyle(sink: IssueSink, value: unknown, path: string): void {
   if ('heightRatio' in section) readNumber(sink, section.heightRatio, `${path}.heightRatio`, L.heightRatioMin, L.heightRatioMax);
   if ('sealPattern' in section) readEnum(sink, section.sealPattern, `${path}.sealPattern`, SEAL_PATTERNS);
   if ('wrinkleIntensity' in section) readNumber(sink, section.wrinkleIntensity, `${path}.wrinkleIntensity`, L.wrinkleMin, L.wrinkleMax);
+}
+
+
+function validateShape(sink: IssueSink, value: unknown, path: string): void {
+  const section = child(sink, value, path);
+  if (!section) return;
+  rejectUnknownKeys(sink, section, path, ['kind', 'aspect', 'cornerRatio', 'dome']);
+  if (!Object.prototype.hasOwnProperty.call(section, 'kind')) {
+    sink.add(`${path}.kind`, 'required', 'is required');
+  } else {
+    readEnum(sink, section.kind, `${path}.kind`, SKU_BODY_SHAPES);
+  }
+  if ('aspect' in section) readNumber(sink, section.aspect, `${path}.aspect`, L.shapeAspectMin, L.shapeAspectMax);
+  if ('cornerRatio' in section) readNumber(sink, section.cornerRatio, `${path}.cornerRatio`, L.shapeCornerMin, L.shapeCornerMax);
+  if ('dome' in section) readNumber(sink, section.dome, `${path}.dome`, L.shapeDomeMin, L.shapeDomeMax);
 }
 
 function validatePhysics(sink: IssueSink, value: unknown, path: string): void {
@@ -329,6 +345,7 @@ export function validateSkuManifest(input: unknown): ValidationResult {
     'category',
     'monetizationTier',
     'bagStyle',
+    'shape',
     'visual',
     'physics',
     'particles',
@@ -347,6 +364,7 @@ export function validateSkuManifest(input: unknown): ValidationResult {
   if ('category' in input) readEnum(sink, input.category, '$.category', SKU_CATEGORIES);
   if ('monetizationTier' in input) readEnum(sink, input.monetizationTier, '$.monetizationTier', MONETIZATION_TIERS);
   if ('bagStyle' in input) validateBagStyle(sink, input.bagStyle, '$.bagStyle');
+  if ('shape' in input && input.shape !== undefined) validateShape(sink, input.shape, '$.shape');
   if ('visual' in input) validateVisual(sink, input.visual, '$.visual');
   if ('physics' in input) validatePhysics(sink, input.physics, '$.physics');
   if ('particles' in input) validateParticles(sink, input.particles, '$.particles');

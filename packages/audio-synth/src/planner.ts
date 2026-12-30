@@ -6,18 +6,22 @@
  * Node without any host object.
  */
 
-import type { AudioRateFrame } from './index';
+import type { AudioCalibration, AudioRateFrame } from './index';
 import {
   AUDIO_SYNTH_CALIBRATION,
-  bagFilterCutoffHz,
-  bagGainForSpeed,
-  bagPlaybackRateForSpeed,
-  bagStillEnvelope,
+  AUDIO_SYNTH_CALIBRATION_SILKY,
+  bagFilterCutoffHzWith,
+  bagGainForSpeedWith,
+  bagPlaybackRateForSpeedWith,
+  bagStillEnvelopeWith,
 } from './index';
 import {
   resolveBagProfile,
   resolveCoreProfile,
   resolveCrustProfile,
+  softenBagProfile,
+  softenCoreProfile,
+  softenCrustProfile,
   type BagSynthProfile,
   type CoreSynthProfile,
   type CrustSynthProfile,
@@ -93,6 +97,7 @@ const PINCH_SMOOTHING_SEC = 0.06;
 const MAX_BUBBLES_PER_TICK = 4;
 
 export class SynthesisPlanner {
+  readonly calibration: AudioCalibration;
   readonly bagProfile: BagSynthProfile;
   readonly crustProfile: CrustSynthProfile;
   readonly coreProfile: CoreSynthProfile;
@@ -125,10 +130,16 @@ export class SynthesisPlanner {
     crustToken: string | null | undefined,
     coreToken: string | undefined,
     feel?: SkuFeelLike,
+    calibration: AudioCalibration = AUDIO_SYNTH_CALIBRATION_SILKY,
   ) {
-    this.bagProfile = resolveBagProfile(bagToken, feel);
-    this.crustProfile = resolveCrustProfile(crustToken, feel);
-    this.coreProfile = resolveCoreProfile(coreToken, feel);
+    this.calibration = calibration;
+    const silky = calibration === AUDIO_SYNTH_CALIBRATION_SILKY;
+    const bag = resolveBagProfile(bagToken, feel);
+    const crust = resolveCrustProfile(crustToken, feel);
+    const core = resolveCoreProfile(coreToken, feel);
+    this.bagProfile = silky ? softenBagProfile(bag) : bag;
+    this.crustProfile = silky ? softenCrustProfile(crust) : crust;
+    this.coreProfile = silky ? softenCoreProfile(core) : core;
   }
 
   reset(): void {
@@ -159,12 +170,12 @@ export class SynthesisPlanner {
     // ---- Bag film: touch speed + film strain drive band-pass noise ----------
     const speed = clamp01(Math.max(finite(frame.pointerSpeed, 0), finite(frame.bagStrainRate, 0)));
     plan.motion = speed;
-    const stillEnvelope = bagStillEnvelope(finite(frame.stillMs, 0));
+    const stillEnvelope = bagStillEnvelopeWith(finite(frame.stillMs, 0), this.calibration);
     const bagActive = silent ? 0 : stillEnvelope;
-    plan.bagGain = bagGainForSpeed(speed) * bagActive * this.bagProfile.gainScale;
-    plan.bagCutoffHz = clamp(bagFilterCutoffHz(speed) * this.bagProfile.brightness, 900, 7200);
+    plan.bagGain = bagGainForSpeedWith(speed, this.calibration) * bagActive * this.bagProfile.gainScale;
+    plan.bagCutoffHz = clamp(bagFilterCutoffHzWith(speed, this.calibration) * this.bagProfile.brightness, 900, 7200);
     plan.bagQ = this.bagProfile.q;
-    plan.bagRate = bagPlaybackRateForSpeed(speed) * this.bagProfile.rateScale;
+    plan.bagRate = bagPlaybackRateForSpeedWith(speed, this.calibration) * this.bagProfile.rateScale;
     plan.bagAirGain = plan.bagGain * this.bagProfile.air;
 
     // ---- Core: mix degree, squeeze rate, pinch and rebound ------------------
@@ -185,7 +196,7 @@ export class SynthesisPlanner {
     );
     if (dt > 0) {
       const tau = driveRaw > this.squeezeSmooth
-        ? AUDIO_SYNTH_CALIBRATION.coreGain.smoothingMs / 1000
+        ? this.calibration.coreGain.smoothingMs / 1000
         : this.coreProfile.releaseMs / 1000;
       const alpha = 1 - Math.exp(-dt / Math.max(tau, 0.001));
       this.squeezeSmooth += (driveRaw - this.squeezeSmooth) * alpha;
@@ -194,7 +205,8 @@ export class SynthesisPlanner {
     const coreActive = silent ? 0 : stillFade;
     const mixTone = 0.62 + 0.38 * smoothstep(0, 0.85, this.coreMixSmooth);
     const core = this.coreProfile;
-    plan.coreGain = coreGainForDrive(this.squeezeSmooth) * core.gainScale * mixTone * (1 + 0.22 * this.pinchSmooth) * coreActive;
+    const coreDrive = smoothstep(0.03, 0.62, clamp01(this.squeezeSmooth)) * this.calibration.coreGain.maxGain;
+    plan.coreGain = coreDrive * core.gainScale * mixTone * (1 + 0.22 * this.pinchSmooth) * coreActive;
     plan.coreLowpassHz = clamp(core.lowpassHz * (0.72 + 0.55 * this.squeezeSmooth), 160, 3600);
     plan.coreResonanceHz = clamp(
       core.resonanceHz * (0.78 + 0.42 * this.coreMixSmooth) * (0.86 + 0.3 * this.squeezeSmooth),

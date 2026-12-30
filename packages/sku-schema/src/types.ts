@@ -6,6 +6,9 @@ export type SkuCategory = (typeof SKU_CATEGORIES)[number];
 export const MONETIZATION_TIERS = ['free', 'rewarded_ad', 'share_or_ad'] as const;
 export type MonetizationTier = (typeof MONETIZATION_TIERS)[number];
 
+export { SKU_BODY_SHAPES } from './shape';
+export type { SkuBodyShapeKind, SkuShape } from './shape';
+
 export interface SkuPhysics {
   readonly hasCrust: boolean;
   readonly crustShardCount: number;
@@ -74,6 +77,8 @@ export interface SkuManifest {
   readonly category: SkuCategory;
   readonly monetizationTier: MonetizationTier;
   readonly bagStyle: SkuBagStyle;
+  /** Optional sculpted silhouette; omitted on older manifests. */
+  readonly shape?: import('./shape').SkuShape;
   readonly visual: SkuVisual;
   readonly physics: SkuPhysics;
   readonly particles: SkuParticles;
@@ -105,7 +110,7 @@ export const SKU_MANIFEST_LIMITS = Object.freeze({
   elasticityMin: 0,
   elasticityMax: 1,
   halfLifeMin: 0.2,
-  halfLifeMax: 4,
+  halfLifeMax: 8,
   cohesionMin: 0,
   cohesionMax: 1,
   colorMixMin: 0,
@@ -134,4 +139,10 @@ export const SKU_MANIFEST_LIMITS = Object.freeze({
   printSubtitleMax: 28,
   sealTextMin: 1,
   sealTextMax: 4,
+  shapeAspectMin: 0.55,
+  shapeAspectMax: 1.6,
+  shapeCornerMin: 0.1,
+  shapeCornerMax: 1,
+  shapeDomeMin: 0.12,
+  shapeDomeMax: 0.7,
 });

@@ -13,14 +13,20 @@
     "sealPattern": "smooth_clear",
     "wrinkleIntensity": 0.8
   },
+  "shape": {
+    "kind": "brick",
+    "aspect": 0.86,
+    "cornerRatio": 0.26,
+    "dome": 0.32
+  },
   "physics": {
     "hasCrust": true,
     "crustShardCount": 72,
-    "crustFractureThreshold": 0.28,
+    "crustFractureThreshold": 0.3,
     "viscosity": 0.64,
-    "elasticity": 0.18,
-    "reboundHalfLifeSec": 3.5,
-    "stretchCohesion": 0.4,
+    "elasticity": 0.38,
+    "reboundHalfLifeSec": 3.8,
+    "stretchCohesion": 0.42,
     "colorMixRate": 0.78
   },
   "particles": {

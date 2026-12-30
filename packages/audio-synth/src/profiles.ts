@@ -189,3 +189,43 @@ export function resolveCoreProfile(token: string | undefined, feel?: SkuFeelLike
     releaseMs: 160 + cohesion * 100,
   };
 }
+
+/* ---------------------- M4.1 silky perceptual overlays -------------------- */
+/* The tables above remain the exact legacy branch; these pure transforms give
+ * the default M4.1 branch a softer, darker, more body-weighted balance.     */
+
+export function softenBagProfile(profile: BagSynthProfile): BagSynthProfile {
+  return Object.freeze({
+    brightness: profile.brightness * 0.94,
+    gainScale: profile.gainScale * 0.8,
+    q: profile.q * 0.92,
+    air: profile.air * 0.58,
+    rateScale: profile.rateScale * 0.97,
+  });
+}
+
+export function softenCrustProfile(profile: CrustSynthProfile): CrustSynthProfile {
+  return Object.freeze({
+    centerHz: profile.centerHz * 0.82,
+    q: profile.q * 0.72,
+    decayMs: profile.decayMs * 1.12,
+    bodyHz: clamp(profile.bodyHz * 0.62, 70, 420),
+    bodyGain: Math.min(0.95, profile.bodyGain * 1.35 + 0.08),
+    gain: profile.gain * 0.72,
+    holdMs: profile.holdMs + 24,
+  });
+}
+
+export function softenCoreProfile(profile: CoreSynthProfile): CoreSynthProfile {
+  return Object.freeze({
+    lowpassHz: Math.max(150, profile.lowpassHz * 0.78),
+    resonanceHz: Math.max(120, profile.resonanceHz * 0.86),
+    q: profile.q * 0.68,
+    gainScale: profile.gainScale * 0.82,
+    wet: profile.wet * 0.86,
+    bubbleRateHz: profile.bubbleRateHz * 0.62,
+    bubbleDecayMs: profile.bubbleDecayMs * 1.1,
+    bubbleHz: Math.max(90, profile.bubbleHz * 0.78),
+    releaseMs: profile.releaseMs * 1.18,
+  });
+}

@@ -13,15 +13,21 @@
     "sealPattern": "heat_sealed",
     "wrinkleIntensity": 0.82
   },
+  "shape": {
+    "kind": "pill",
+    "aspect": 1.08,
+    "cornerRatio": 0.92,
+    "dome": 0.38
+  },
   "physics": {
     "hasCrust": true,
     "crustShardCount": 72,
-    "crustFractureThreshold": 0.42,
-    "viscosity": 0.52,
-    "elasticity": 0.72,
-    "reboundHalfLifeSec": 1.8,
-    "stretchCohesion": 0.32,
-    "colorMixRate": 0.25
+    "crustFractureThreshold": 0.44,
+    "viscosity": 0.68,
+    "elasticity": 0.44,
+    "reboundHalfLifeSec": 4.3,
+    "stretchCohesion": 0.38,
+    "colorMixRate": 0.32
   },
   "particles": {
     "type": "pastry_crumbs",

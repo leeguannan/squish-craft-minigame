@@ -23,49 +23,187 @@
     "bundleBudgetKb"
   ],
   "properties": {
-    "schemaVersion": { "const": "1.1.0" },
-    "id": { "$ref": "#/$defs/id" },
-    "index": { "type": "integer", "minimum": 1, "maximum": 999 },
-    "name": { "type": "string", "minLength": 1, "maxLength": 24 },
-    "englishLabel": { "$ref": "#/$defs/englishLabel" },
-    "stampText": { "type": "string", "minLength": 1, "maxLength": 12 },
-    "category": { "enum": ["crispy", "creamy", "fruity", "mixin"] },
-    "monetizationTier": { "enum": ["free", "rewarded_ad", "share_or_ad"] },
+    "schemaVersion": {
+      "const": "1.1.0"
+    },
+    "id": {
+      "$ref": "#/$defs/id"
+    },
+    "index": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 999
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 24
+    },
+    "englishLabel": {
+      "$ref": "#/$defs/englishLabel"
+    },
+    "stampText": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 12
+    },
+    "category": {
+      "enum": [
+        "crispy",
+        "creamy",
+        "fruity",
+        "mixin"
+      ]
+    },
+    "monetizationTier": {
+      "enum": [
+        "free",
+        "rewarded_ad",
+        "share_or_ad"
+      ]
+    },
     "bagStyle": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["widthRatio", "heightRatio", "sealPattern", "wrinkleIntensity"],
+      "required": [
+        "widthRatio",
+        "heightRatio",
+        "sealPattern",
+        "wrinkleIntensity"
+      ],
       "properties": {
-        "widthRatio": { "type": "number", "minimum": 0.2, "maximum": 1.5 },
-        "heightRatio": { "type": "number", "minimum": 0.2, "maximum": 1.5 },
-        "sealPattern": { "enum": ["serrated_clear", "smooth_clear", "heat_sealed", "rippled_vacuum"] },
-        "wrinkleIntensity": { "type": "number", "minimum": 0, "maximum": 1 }
+        "widthRatio": {
+          "type": "number",
+          "minimum": 0.2,
+          "maximum": 1.5
+        },
+        "heightRatio": {
+          "type": "number",
+          "minimum": 0.2,
+          "maximum": 1.5
+        },
+        "sealPattern": {
+          "enum": [
+            "serrated_clear",
+            "smooth_clear",
+            "heat_sealed",
+            "rippled_vacuum"
+          ]
+        },
+        "wrinkleIntensity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
+    "shape": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "egg",
+            "pill",
+            "brick",
+            "mochi",
+            "cup"
+          ]
+        },
+        "aspect": {
+          "type": "number",
+          "minimum": 0.55,
+          "maximum": 1.6
+        },
+        "cornerRatio": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 1
+        },
+        "dome": {
+          "type": "number",
+          "minimum": 0.12,
+          "maximum": 0.7
+        }
       }
     },
     "visual": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["bodyColor", "coreColor", "crustColor", "crustShadeColor", "crumbColors", "plasticTint", "inkColor", "stampColor", "printTitle", "printSubtitle", "sealText", "particleAspect", "gloss"],
+      "required": [
+        "bodyColor",
+        "coreColor",
+        "crustColor",
+        "crustShadeColor",
+        "crumbColors",
+        "plasticTint",
+        "inkColor",
+        "stampColor",
+        "printTitle",
+        "printSubtitle",
+        "sealText",
+        "particleAspect",
+        "gloss"
+      ],
       "properties": {
-        "bodyColor": { "$ref": "#/$defs/hexColor" },
-        "coreColor": { "$ref": "#/$defs/hexColor" },
-        "crustColor": { "$ref": "#/$defs/hexColor" },
-        "crustShadeColor": { "$ref": "#/$defs/hexColor" },
+        "bodyColor": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "coreColor": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "crustColor": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "crustShadeColor": {
+          "$ref": "#/$defs/hexColor"
+        },
         "crumbColors": {
           "type": "array",
           "minItems": 3,
           "maxItems": 3,
           "uniqueItems": true,
-          "items": { "$ref": "#/$defs/hexColor" }
+          "items": {
+            "$ref": "#/$defs/hexColor"
+          }
         },
-        "plasticTint": { "$ref": "#/$defs/hexColor" },
-        "inkColor": { "$ref": "#/$defs/hexColor" },
-        "stampColor": { "$ref": "#/$defs/hexColor" },
-        "printTitle": { "type": "string", "minLength": 1, "maxLength": 18 },
-        "printSubtitle": { "type": "string", "minLength": 1, "maxLength": 28 },
-        "sealText": { "type": "string", "minLength": 1, "maxLength": 4 },
-        "particleAspect": { "type": "number", "minimum": 0.35, "maximum": 3.2 },
-        "gloss": { "type": "number", "minimum": 0, "maximum": 1 }
+        "plasticTint": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "inkColor": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "stampColor": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "printTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 18
+        },
+        "printSubtitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 28
+        },
+        "sealText": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4
+        },
+        "particleAspect": {
+          "type": "number",
+          "minimum": 0.35,
+          "maximum": 3.2
+        },
+        "gloss": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
       }
     },
     "physics": {
@@ -82,28 +220,79 @@
         "colorMixRate"
       ],
       "properties": {
-        "hasCrust": { "type": "boolean" },
-        "crustShardCount": { "type": "integer", "minimum": 0, "maximum": 84 },
-        "crustFractureThreshold": { "type": "number", "minimum": 0, "maximum": 1 },
-        "viscosity": { "type": "number", "minimum": 0, "maximum": 1 },
-        "elasticity": { "type": "number", "minimum": 0, "maximum": 1 },
-        "reboundHalfLifeSec": { "type": "number", "minimum": 0.2, "maximum": 4 },
-        "stretchCohesion": { "type": "number", "minimum": 0, "maximum": 1 },
-        "colorMixRate": { "type": "number", "minimum": 0, "maximum": 1 }
+        "hasCrust": {
+          "type": "boolean"
+        },
+        "crustShardCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 84
+        },
+        "crustFractureThreshold": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "viscosity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "elasticity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "reboundHalfLifeSec": {
+          "type": "number",
+          "minimum": 0.2,
+          "maximum": 8
+        },
+        "stretchCohesion": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "colorMixRate": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
       },
       "allOf": [
         {
-          "if": { "properties": { "hasCrust": { "const": true } }, "required": ["hasCrust"] },
+          "if": {
+            "properties": {
+              "hasCrust": {
+                "const": true
+              }
+            },
+            "required": [
+              "hasCrust"
+            ]
+          },
           "then": {
             "properties": {
-              "crustShardCount": { "type": "integer", "minimum": 48, "maximum": 84 },
-              "crustFractureThreshold": { "type": "number", "minimum": 0.1, "maximum": 1 }
+              "crustShardCount": {
+                "type": "integer",
+                "minimum": 48,
+                "maximum": 84
+              },
+              "crustFractureThreshold": {
+                "type": "number",
+                "minimum": 0.1,
+                "maximum": 1
+              }
             }
           },
           "else": {
             "properties": {
-              "crustShardCount": { "const": 0 },
-              "crustFractureThreshold": { "const": 0 }
+              "crustShardCount": {
+                "const": 0
+              },
+              "crustFractureThreshold": {
+                "const": 0
+              }
             }
           }
         }
@@ -112,29 +301,87 @@
     "particles": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["type", "label", "count", "radiusPx", "drag"],
+      "required": [
+        "type",
+        "label",
+        "count",
+        "radiusPx",
+        "drag"
+      ],
       "properties": {
-        "type": { "anyOf": [{ "const": "none" }, { "$ref": "#/$defs/token" }] },
-        "label": { "type": "string", "minLength": 1, "maxLength": 32 },
-        "count": { "type": "integer", "minimum": 0, "maximum": 180 },
-        "radiusPx": { "type": "number", "minimum": 0, "maximum": 24 },
-        "drag": { "type": "number", "minimum": 0, "maximum": 1 }
+        "type": {
+          "anyOf": [
+            {
+              "const": "none"
+            },
+            {
+              "$ref": "#/$defs/token"
+            }
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 180
+        },
+        "radiusPx": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 24
+        },
+        "drag": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
       },
       "allOf": [
         {
-          "if": { "properties": { "count": { "const": 0 } }, "required": ["count"] },
+          "if": {
+            "properties": {
+              "count": {
+                "const": 0
+              }
+            },
+            "required": [
+              "count"
+            ]
+          },
           "then": {
             "properties": {
-              "type": { "const": "none" },
-              "radiusPx": { "const": 0 },
-              "drag": { "const": 0 }
+              "type": {
+                "const": "none"
+              },
+              "radiusPx": {
+                "const": 0
+              },
+              "drag": {
+                "const": 0
+              }
             }
           },
           "else": {
             "properties": {
-              "type": { "not": { "const": "none" } },
-              "radiusPx": { "type": "number", "minimum": 0.5, "maximum": 24 },
-              "drag": { "type": "number", "minimum": 0, "maximum": 1 }
+              "type": {
+                "not": {
+                  "const": "none"
+                }
+              },
+              "radiusPx": {
+                "type": "number",
+                "minimum": 0.5,
+                "maximum": 24
+              },
+              "drag": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
             }
           }
         }
@@ -143,48 +390,131 @@
     "audio": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["bagProfile", "crustPool", "coreProfile"],
+      "required": [
+        "bagProfile",
+        "crustPool",
+        "coreProfile"
+      ],
       "properties": {
-        "bagProfile": { "$ref": "#/$defs/token" },
-        "crustPool": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/token" }] },
-        "coreProfile": { "$ref": "#/$defs/token" }
+        "bagProfile": {
+          "$ref": "#/$defs/token"
+        },
+        "crustPool": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/token"
+            }
+          ]
+        },
+        "coreProfile": {
+          "$ref": "#/$defs/token"
+        }
       }
     },
     "guidance": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["initial", "cracked", "kneading", "mastered"],
+      "required": [
+        "initial",
+        "cracked",
+        "kneading",
+        "mastered"
+      ],
       "properties": {
-        "initial": { "type": "string", "minLength": 1, "maxLength": 48 },
-        "cracked": { "type": "string", "minLength": 1, "maxLength": 48 },
-        "kneading": { "type": "string", "minLength": 1, "maxLength": 48 },
-        "mastered": { "type": "string", "minLength": 1, "maxLength": 48 }
+        "initial": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "cracked": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "kneading": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "mastered": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        }
       }
     },
-    "bundleBudgetKb": { "type": "integer", "minimum": 32, "maximum": 1536 }
+    "bundleBudgetKb": {
+      "type": "integer",
+      "minimum": 32,
+      "maximum": 1536
+    }
   },
   "allOf": [
     {
       "if": {
-        "properties": { "physics": { "properties": { "hasCrust": { "const": true } } } },
-        "required": ["physics"]
+        "properties": {
+          "physics": {
+            "properties": {
+              "hasCrust": {
+                "const": true
+              }
+            }
+          }
+        },
+        "required": [
+          "physics"
+        ]
       },
       "then": {
         "properties": {
-          "audio": { "properties": { "crustPool": { "$ref": "#/$defs/token" } } }
+          "audio": {
+            "properties": {
+              "crustPool": {
+                "$ref": "#/$defs/token"
+              }
+            }
+          }
         }
       },
       "else": {
         "properties": {
-          "audio": { "properties": { "crustPool": { "type": "null" } } }
+          "audio": {
+            "properties": {
+              "crustPool": {
+                "type": "null"
+              }
+            }
+          }
         }
       }
     }
   ],
   "$defs": {
-    "id": { "type": "string", "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$", "maxLength": 48 },
-    "token": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$", "minLength": 1, "maxLength": 48 },
-    "hexColor": { "type": "string", "pattern": "^#[0-9a-f]{6}$", "minLength": 7, "maxLength": 7 },
-    "englishLabel": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9 /-]*$", "minLength": 1, "maxLength": 40 }
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$",
+      "maxLength": 48
+    },
+    "token": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "minLength": 1,
+      "maxLength": 48
+    },
+    "hexColor": {
+      "type": "string",
+      "pattern": "^#[0-9a-f]{6}$",
+      "minLength": 7,
+      "maxLength": 7
+    },
+    "englishLabel": {
+      "type": "string",
+      "pattern": "^[A-Z0-9][A-Z0-9 /-]*$",
+      "minLength": 1,
+      "maxLength": 40
+    }
   }
 }

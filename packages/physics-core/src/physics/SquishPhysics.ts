@@ -23,10 +23,14 @@ export interface SquishPhysicsOptions {
   readonly seed?: number;
   readonly cornerRadius?: number;
   readonly contactRadius?: number;
-  /** 'egg' models an oval body suspended in air inside a square pouch. */
-  readonly bodyShape?: 'gel' | 'egg';
+  /** Sculpted body silhouettes; 'gel' keeps the legacy pouch-filling body. */
+  readonly bodyShape?: 'gel' | 'egg' | 'pill' | 'brick' | 'mochi' | 'cup';
   readonly eggHalfWidth?: number;
   readonly eggHalfHeight?: number;
+  /** Superellipse exponent of the footprint (2 = ellipse, >2 = boxier). */
+  readonly bodyExponent?: number;
+  /** Flank taper for cup silhouettes; 0 keeps flanks parallel. */
+  readonly bodyTaper?: number;
 }
 
 export interface ShardDetachedEvent {
@@ -98,7 +102,9 @@ export class SquishPhysics {
   readonly particleRadius: number;
   readonly particleDrag: number;
   readonly maxOffset: number;
-  readonly bodyShape: 'gel' | 'egg';
+  readonly bodyShape: 'gel' | 'egg' | 'pill' | 'brick' | 'mochi' | 'cup';
+  readonly bodyExponent: number;
+  readonly bodyTaper: number;
   readonly eggHalfW: number;
   readonly eggHalfH: number;
 
@@ -198,13 +204,16 @@ export class SquishPhysics {
     this.bodyShape = options.bodyShape ?? 'gel';
     this.eggHalfW = Math.max(0.05, options.eggHalfWidth ?? this.halfW * 0.84);
     this.eggHalfH = Math.max(0.05, options.eggHalfHeight ?? this.halfH * 0.7);
+    this.bodyExponent = clamp(options.bodyExponent ?? 2, 1.8, 5);
+    this.bodyTaper = this.bodyShape === 'cup' ? clamp(options.bodyTaper ?? 0.12, 0, 0.3) : clamp(options.bodyTaper ?? 0, 0, 0.3);
     this.cornerRadius = clamp(
       options.cornerRadius ?? Math.min(this.halfW, this.halfH) * 0.74,
       0.01,
       Math.min(this.halfW, this.halfH),
     );
     this.contactRadius = Math.max(0.04, options.contactRadius ?? Math.min(this.width, this.height) * 0.175);
-    this.maxOffset = Math.min(this.width, this.height) * (this.bodyShape === 'egg' ? 0.095 : 0.048);
+    const offsetScale = this.bodyShape === 'gel' ? 0.048 : this.bodyShape === 'egg' ? 0.095 : this.bodyShape === 'pill' ? 0.095 : this.bodyShape === 'brick' ? 0.078 : this.bodyShape === 'mochi' ? 0.11 : 0.10;
+    this.maxOffset = Math.min(this.width, this.height) * offsetScale;
     this.nx = Math.max(9, Math.round(options.columns));
     this.ny = Math.max(9, Math.round(options.rows));
     this.nodeCount = this.nx * this.ny;
@@ -265,7 +274,7 @@ export class SquishPhysics {
       this.cornerRadius,
       shardCount,
       rng,
-      this.bodyShape === 'egg' ? { halfW: this.eggHalfW, halfH: this.eggHalfH } : undefined,
+      this.bodyShape !== 'gel' ? { halfW: this.eggHalfW, halfH: this.eggHalfH, exponent: this.bodyExponent } : undefined,
     );
     const SC = Math.max(1, shardCount);
     this.shardAttached = new Uint8Array(SC);
@@ -322,6 +331,18 @@ export class SquishPhysics {
         const floorY = -floorHalfH + floorRadius - curve + 0.010;
         const heap = 0.022 + 0.19 * Math.pow(Math.max(0, 1 - Math.abs(x) / (span + 0.001)), 1.4);
         y = floorY + Math.abs(rng.range(-1, 1)) * heap;
+        this.particleHomeX[i] = x;
+        this.particleHomeY[i] = y;
+        this.particlePhase[i] = rng.range(0, TAU);
+        continue;
+      }
+      if (this.bodyShape === 'cup') {
+        // Tapioca pearls live inside the lower flank of the soft cup.
+        for (let tries = 0; tries < 256; tries++) {
+          x = rng.range(-this.eggHalfW * 0.72, this.eggHalfW * 0.72);
+          y = rng.range(-this.eggHalfH * 0.84, this.eggHalfH * 0.22);
+          if (this.bodyNorm(x, y) < 0.8) break;
+        }
         this.particleHomeX[i] = x;
         this.particleHomeY[i] = y;
         this.particlePhase[i] = rng.range(0, TAU);
@@ -516,12 +537,38 @@ export class SquishPhysics {
     return (a + (b - a) * tx) * (1 - ty) + (c + (d - c) * tx) * ty;
   }
 
+  /** Superellipse-normalised radius of a point on the sculpted body (1 = rim). */
+  private bodyNorm(x: number, y: number): number {
+    const ax = this.eggHalfW;
+    const ay = this.eggHalfH;
+    const yN = y / ay;
+    const flank = ax * Math.max(0.2, 1 + this.bodyTaper * yN);
+    const xN = x / flank;
+    const e = this.bodyExponent;
+    return Math.pow(Math.pow(Math.abs(xN), e) + Math.pow(Math.abs(yN), e), 1 / e);
+  }
+
+  private bodyGate(x: number, y: number, limit: number, sharpness: number): number {
+    if (this.bodyShape === 'gel') return 1;
+    return clamp01((limit - this.bodyNorm(x, y)) * sharpness);
+  }
+
+  private bodyPinchAxes(): { alongK: number; acrossK: number } {
+    switch (this.bodyShape) {
+      case 'egg': return { alongK: 1.0, acrossK: 0.64 };
+      case 'pill': return { alongK: 1.04, acrossK: 0.46 };
+      case 'brick': return { alongK: 0.82, acrossK: 0.34 };
+      case 'mochi': return { alongK: 0.98, acrossK: 0.62 };
+      case 'cup': return { alongK: 0.88, acrossK: 0.55 };
+      default: return { alongK: 0.64, acrossK: 0.28 };
+    }
+  }
+
   private applyTouch(dt: number): void {
     const nx = this.nx;
     const ny = this.ny;
     const egg = this.bodyShape === 'egg';
-    const invEggW2 = 1 / (this.eggHalfW * this.eggHalfW);
-    const invEggH2 = 1 / (this.eggHalfH * this.eggHalfH);
+    const sculpted = this.bodyShape !== 'gel';
     if (this.singleActive) {
       const px = this.singleX;
       const py = this.singleY;
@@ -544,7 +591,7 @@ export class SquishPhysics {
           const dx = x - px;
           const r2 = dx * dx + dy * dy;
           const g = Math.exp(-r2 * inv2s2);
-          const gate = egg ? clamp01((1.1 - Math.sqrt(x * x * invEggW2 + y * y * invEggH2)) * 9) : 1;
+          const gate = this.bodyGate(x, y, 1.1, 9);
           const ge = g * gate;
           const ringDist = Math.sqrt(r2) - ringRadius;
           const ring = Math.exp(-ringDist * ringDist * inv2rs2);
@@ -559,8 +606,8 @@ export class SquishPhysics {
             }
             this.mix[i] = clamp01(this.mix[i]! + ge * pressure * this.colorMixRate * dt * 0.9);
             const r = Math.sqrt(r2) || 1;
-            const directional = egg ? 2.1 : 1.36;
-            const spread = egg ? ge * pressure * 1.46 : 0;
+            const directional = sculpted ? (egg ? 2.1 : 1.84) : 1.36;
+            const spread = sculpted ? ge * pressure * (0.88 + (1 - this.viscosity) * 0.9 + this.stretchCohesion * 0.28) : 0;
             const targetVX = this.singleVX * ge * directional + (dx / r) * (ring * 0.47 + spread);
             const targetVY = this.singleVY * ge * directional + (dy / r) * (ring * 0.47 + spread);
             const blend = Math.min(1, ge * contactFlowBlend + ring * contactFlowBlend * 0.35);
@@ -602,7 +649,12 @@ export class SquishPhysics {
       const inv2c = 1 / (2 * sigmaC * sigmaC);
       const sigmaWide = Math.min(this.width, this.height) * 0.45;
       const inv2w = 1 / (2 * sigmaWide * sigmaWide);
-      const heightFollow = Math.min(1, dt * (7 + this.elasticity * 9));
+      const heightFollow = this.bodyShape === 'gel'
+        ? Math.min(1, dt * (7 + this.elasticity * 9))
+        : Math.min(1, dt * (0.8 + this.elasticity * this.elasticity * 15.5 + this.elasticity * 3.0));
+      const pinchAxes = this.bodyPinchAxes();
+      const alongK = pinchAxes.alongK + this.stretchCohesion * 0.12;
+      const acrossK = pinchAxes.acrossK;
       const omega = this.pinchRotationDelta / dt;
       const flowKick = Math.min(1, dt * 12);
       for (let iy = 1; iy < ny - 1; iy++) {
@@ -613,7 +665,7 @@ export class SquishPhysics {
           const rx = x - cx;
           const r2 = rx * rx + ry * ry;
           const gc = Math.exp(-r2 * inv2c);
-          const gate = egg ? clamp01((1.14 - Math.sqrt(rx * rx * invEggW2 + ry * ry * invEggH2)) * 11) : 1;
+          const gate = this.bodyGate(rx, ry, 1.14, 11);
           const gw = Math.exp(-r2 * inv2w) * gate;
           const i = iy * nx + ix;
           if (gc > 1e-5) {
@@ -624,20 +676,21 @@ export class SquishPhysics {
           if (gw > 1e-4) {
             const along = rx * ax + ry * ay;
             const across = rx * px + ry * py;
-            const alongK = egg ? 1.0 : 0.64;
-            const acrossK = egg ? 0.64 : 0.28;
             const targetOX = centerShiftX * gw + ax * along * span * alongK * gw - px * across * span * acrossK * gw;
             const targetOY = centerShiftY * gw + ay * along * span * alongK * gw - py * across * span * acrossK * gw;
-            if (egg) {
-              // The oval gel body is a free surface: finger stretch directly
-              // draws its viscous volume along the pinch axis, while the
-              // perpendicular flank responds by narrowing or bulging.
-              const displacementBlend = Math.min(1, dt * (9 + this.stretchCohesion * 9) * gw);
+            if (sculpted) {
+              // Every sculpted body is a free surface: finger stretch directly
+              // draws its volume along the pinch axis, while the perpendicular
+              // flank narrows or bulges according to its own stretch profile.
+              const displacementBlend = Math.min(1, dt * (6 + this.stretchCohesion * 15 + this.elasticity * 3) * gw);
               this.offsetX[i] = this.offsetX[i]! + (targetOX - this.offsetX[i]!) * displacementBlend;
               this.offsetY[i] = this.offsetY[i]! + (targetOY - this.offsetY[i]!) * displacementBlend;
             }
-            let targetVX = (targetOX - this.offsetX[i]!) * (5 + this.stretchCohesion * 7);
-            let targetVY = (targetOY - this.offsetY[i]!) * (5 + this.stretchCohesion * 7);
+            const offsetSpring = this.bodyShape === 'gel'
+              ? 5 + this.stretchCohesion * 7
+              : 4 + this.stretchCohesion * 11 + this.elasticity * 3;
+            let targetVX = (targetOX - this.offsetX[i]!) * offsetSpring;
+            let targetVY = (targetOY - this.offsetY[i]!) * offsetSpring;
             targetVX += ax * along * spanRate * 0.34 * gw - px * across * spanRate * 0.16 * gw;
             targetVY += ay * along * spanRate * 0.34 * gw - py * across * spanRate * 0.16 * gw;
             if (omega !== 0) {
@@ -675,7 +728,9 @@ export class SquishPhysics {
         lap[i] = (left + right - 2 * center) * invDx2 + (up + down - 2 * center) * invDy2;
       }
     }
-    const waveK = 0.018 + this.elasticity * 0.115;
+    const waveK = this.bodyShape === 'gel'
+      ? 0.018 + this.elasticity * 0.115
+      : 0.012 + Math.pow(this.elasticity, 1.35) * 0.24 + this.elasticity * 0.02;
     const decay = Math.pow(0.5, dt / this.reboundHalfLifeSec);
     for (let iy = 1; iy < ny - 1; iy++) {
       for (let ix = 1; ix < nx - 1; ix++) {
@@ -778,9 +833,13 @@ export class SquishPhysics {
         ay[i] = this.sampleArray(fy, x - ux * dt, y - uy * dt);
       }
     }
-    const diffuse = Math.min(0.3, this.viscosity * dt * 17);
+    const diffuse = this.bodyShape === 'gel'
+      ? Math.min(0.3, this.viscosity * dt * 17)
+      : Math.min(0.34, (this.viscosity * (18 + this.elasticity * 16) + 0.004) * dt);
     const decay = Math.pow(0.5, dt / this.reboundHalfLifeSec);
-    const spring = (3.0 + this.elasticity * 8.0) * dt;
+    const spring = this.bodyShape === 'gel'
+      ? (3.0 + this.elasticity * 8.0) * dt
+      : (1.0 + this.elasticity * this.elasticity * 14.0 + this.elasticity * 4.0) * dt;
     const ox = this.offsetX;
     const oy = this.offsetY;
     const maxOffset = this.maxOffset;
@@ -934,13 +993,14 @@ export class SquishPhysics {
         let stress = clamp01(
           p * 0.65 + Math.max(0, -lap) * 0.06 + Math.abs(divergence) * 0.18 + Math.abs(vorticity) * 0.018,
         );
-        if (this.bodyShape === 'egg') {
-          // A whole egg is a closed shell: squeezing its flank lifts the local
-          // surface and strains the shell even where there is no inward dent.
+        if (this.bodyShape !== 'gel') {
+          // Sculpted bodies are closed shells: squeezing a flank lifts the
+          // local surface and strains the crust even without an inward dent.
           const thicknessChange = Math.abs(this.sampleArray(this.heightField, cx, cy) - 1);
-          stress = clamp01(stress + thicknessChange * 1.02 + Math.abs(divergence) * 0.43 + Math.abs(vorticity) * 0.03);
+          const shellK = this.bodyShape === 'egg' ? 1.0 : 0.48;
+          stress = clamp01(stress + thicknessChange * 1.02 * shellK + Math.abs(divergence) * (0.43 * shellK + 0.07) + Math.abs(vorticity) * 0.03);
           const prior = this.shardDamage[i] ?? 0;
-          const fatigue = Math.max(0, stress - this.crustFractureThreshold * 0.58) * dt * 4.0;
+          const fatigue = Math.max(0, stress - this.crustFractureThreshold * 0.58) * dt * 4.0 * shellK;
           this.shardDamage[i] = Math.min(1.5, prior * Math.exp(-dt * 0.22) + fatigue);
           stress = Math.min(1, Math.max(stress, this.shardDamage[i]!));
         }
@@ -958,7 +1018,7 @@ export class SquishPhysics {
           this.shardAngularVelocity[i] = vorticity * 0.7 + (this.shardSpinBias[i] ?? 0) * (0.5 + stress);
           this.shardScale[i] = 1;
           this.writeDetachedEvent(i, cx, cy, vx, vy, stress);
-          if (this.bodyShape === 'egg') {
+          if (this.bodyShape !== 'gel') {
             // Load sheds into the neighbouring bonded cells. This is a fixed
             // radius over flat home centroids, not a per-frame neighbour search.
             const reach = 0.27;
@@ -1124,6 +1184,26 @@ export class SquishPhysics {
       }
       x = this.scratchPoint.x;
       y = this.scratchPoint.y;
+      if (this.bodyShape === 'cup') {
+        // The pearls bounce off the inner cup wall instead of wandering into the bag corners.
+        const rn = this.bodyNorm(x, y);
+        const cupLimit = 0.84;
+        if (rn > cupLimit) {
+          const k = cupLimit / rn;
+          const nxr = x;
+          const nyr = y;
+          const nl = Math.hypot(nxr, nyr) || 1;
+          const nxn = nxr / nl;
+          const nyn = nyr / nl;
+          x *= k;
+          y *= k;
+          const vn = vx * nxn + vy * nyn;
+          if (vn > 0) {
+            vx -= 1.16 * vn * nxn;
+            vy -= 1.16 * vn * nyn;
+          }
+        }
+      }
       angle += omega * dt;
       this.particleX[i] = x;
       this.particleY[i] = y;
