@@ -46,14 +46,24 @@ import {
   GESTURE_SINGLE_END,
   GESTURE_SINGLE_MOVE,
   GESTURE_SINGLE_START,
+  percentileOfSortedPrefix,
+  sortFrameTimePrefix,
   type RuntimeMetrics,
 } from './metrics';
 import {
+  effectiveDpr,
+  nextRenderScaleIndex,
   QUALITY_PROFILES,
+  RENDER_SCALE_COOLDOWN_WINDOWS,
+  RENDER_SCALE_STEPS,
   renderDprFor,
   SlowFrameGovernor,
   type QualityTier,
 } from './quality';
+import {
+  DEFAULT_GAME_FEATURE_FLAGS,
+  type GameFeatureFlags,
+} from './featureFlags';
 import {
   DIY_FILL_GLOSS,
   DIY_FILL_LABELS,
@@ -134,6 +144,12 @@ export class Game {
   private stepMsAccum = 0;
   private stepMsWorst = 0;
   private qualityTier: QualityTier = 'high';
+  private readonly adaptiveRenderScaleEnabled: boolean;
+  private renderScaleIndex = 0;
+  private windowsSinceRenderScaleStep = RENDER_SCALE_COOLDOWN_WINDOWS;
+  /** Reused every FPS window; never reallocated per frame. */
+  private readonly frameTimeScratch = new Float32Array(2048);
+  private frameTimeCount = 0;
   private readonly governor = new SlowFrameGovernor();
   private fallbackController: PhysicsController | null = null;
   private fallbackBagRenderer: BagRenderer | null = null;
@@ -177,8 +193,9 @@ export class Game {
   private guideAlpha = 0;
   private guideFadeAtMs = 0;
 
-  constructor(bridge: IPlatformBridge) {
+  constructor(bridge: IPlatformBridge, flags: GameFeatureFlags = DEFAULT_GAME_FEATURE_FLAGS) {
     this.bridge = bridge;
+    this.adaptiveRenderScaleEnabled = flags.adaptiveRenderScale === true;
     const nowMs = perfNow();
     this.catalogEntries = catalogMetadata.items;
     this.catalogIndexTotal = this.catalogEntries.reduce((max, item) => Math.max(max, item.index), 0) || 24;
@@ -200,7 +217,7 @@ export class Game {
       canvas,
       width: this.viewport.width,
       height: this.viewport.height,
-      pixelRatio: renderDprFor(this.viewport.pixelRatio, profile),
+      pixelRatio: this.currentRenderDpr(),
     });
     const diagnostics = this.stageRenderer.diagnostics();
     const initial = this.manifests.get(this.progress.selectedSkuId) ?? getMainPackageSku(DEFAULT_SKU_ID);
@@ -214,6 +231,7 @@ export class Game {
     this.physicsController = new PhysicsController(this.manifest, this.qualityTier);
     this.physics = this.physicsController.physics;
     this.audio = new AudioEngine(bridge, audioSliceOf(this.manifest));
+    this.metrics.audioBackend = this.audio.backendLabel;
     this.audio.setMasterMuted(this.progress.muted);
     this.audio.setHapticsEnabled(this.progress.hapticsEnabled);
     this.bagRenderer = new BagRenderer(
@@ -257,6 +275,7 @@ export class Game {
     this.fpsWorstMs = 0;
     this.stepMsAccum = 0;
     this.stepMsWorst = 0;
+    this.frameTimeCount = 0;
     this.audio.setHidden(false);
     if (!this.bootRestored) {
       this.bootRestored = true;
@@ -317,7 +336,10 @@ export class Game {
     this.fallbackController = null;
     this.fallbackBagRenderer = null;
     this.qualityTier = 'medium';
+    this.renderScaleIndex = 0;
+    this.windowsSinceRenderScaleStep = RENDER_SCALE_COOLDOWN_WINDOWS;
     this.governor.reset();
+    this.applyViewport(this.viewport);
     this.syncSimulationMetrics();
     this.renderOnce();
     return true;
@@ -376,6 +398,9 @@ export class Game {
     const rawMs = this.lastFrameMs > 0 ? now - this.lastFrameMs : 0;
     this.lastFrameMs = now;
     const metrics = this.metrics;
+    if (rawMs > 0 && this.frameTimeCount < this.frameTimeScratch.length) {
+      this.frameTimeScratch[this.frameTimeCount++] = rawMs;
+    }
     const dt = rawMs > 0 ? Math.min(rawMs / 1000, MAX_FRAME_DT_SEC) : DEFAULT_FRAME_DT_SEC;
     const physics = this.physics;
 
@@ -419,7 +444,13 @@ export class Game {
         metrics.physicsStepMsAvg = this.stepMsAccum / this.fpsFrames;
         metrics.physicsStepMsMax = this.stepMsWorst;
         metrics.physicsMaxHeightDeviation = physics.getMaxHeightDeviation();
-        if (this.governor.pushWindow(measuredFps, windowMs)) this.downgradeQuality();
+        sortFrameTimePrefix(this.frameTimeScratch, this.frameTimeCount);
+        metrics.frameTimeP50Ms = percentileOfSortedPrefix(this.frameTimeScratch, this.frameTimeCount, 0.5);
+        metrics.frameTimeP95Ms = percentileOfSortedPrefix(this.frameTimeScratch, this.frameTimeCount, 0.95);
+        this.frameTimeCount = 0;
+        this.windowsSinceRenderScaleStep++;
+        if (this.governor.pushWindow(measuredFps, windowMs)) this.handleSlowWindow();
+        metrics.audioBackend = this.audio.backendLabel;
         this.fpsFrames = 0;
         this.fpsElapsedMs = 0;
         this.fpsWorstMs = 0;
@@ -429,6 +460,52 @@ export class Game {
     }
     this.animationHandle = this.bridge.requestAnimationFrame(this.frame);
   };
+
+  /**
+   * Current effective render DPR. With the stage-2 knob off (default) this is
+   * exactly the approved M3 cap [1, 1.5]; with it on, the clamped downward
+   * render scale is applied and never rises again within the session.
+   */
+  private currentRenderDpr(): number {
+    const profile = QUALITY_PROFILES[this.qualityTier];
+    if (!this.adaptiveRenderScaleEnabled) return renderDprFor(this.viewport.pixelRatio, profile);
+    const scale = RENDER_SCALE_STEPS[this.renderScaleIndex] ?? 1;
+    return effectiveDpr(this.viewport.pixelRatio, scale, profile);
+  }
+
+  /**
+   * One slow-window verdict. Default path: legacy immediate high→medium tier
+   * downgrade. Opt-in stage-2 path: step render scale down first (1 → 0.85 →
+   * 0.7, cooldown enforced by the pure state machine), and only downgrade the
+   * physics/render tier once the scale ladder is exhausted.
+   */
+  private handleSlowWindow(): void {
+    if (!this.adaptiveRenderScaleEnabled) {
+      this.downgradeQuality();
+      return;
+    }
+    if (this.qualityTier !== 'high') return;
+    const decision = nextRenderScaleIndex({
+      currentIndex: this.renderScaleIndex,
+      slowTriggered: true,
+      windowsSinceLastStep: this.windowsSinceRenderScaleStep,
+      cooldownWindows: RENDER_SCALE_COOLDOWN_WINDOWS,
+    });
+    if (decision.stepped) {
+      this.renderScaleIndex = decision.index;
+      this.windowsSinceRenderScaleStep = 0;
+      this.governor.reset();
+      this.applyViewport(this.viewport);
+      this.renderOnce();
+      return;
+    }
+    if (decision.atMinimum) {
+      this.downgradeQuality();
+      return;
+    }
+    // Cooldown not yet satisfied: keep the current rung and restart the slow streak.
+    this.governor.reset();
+  }
 
   private pumpAudio(rawMs: number): void {
     const controller = this.physicsController;
@@ -479,6 +556,10 @@ export class Game {
     const metrics = this.metrics;
     metrics.skuId = this.manifest.id;
     metrics.qualityTier = this.qualityTier;
+    metrics.audioBackend = this.audio.backendLabel;
+    metrics.effectiveRenderDpr = this.stageRenderer.renderer.getPixelRatio();
+    metrics.renderScale = this.adaptiveRenderScaleEnabled ? RENDER_SCALE_STEPS[this.renderScaleIndex]! : 1;
+    metrics.adaptiveRenderScale = this.adaptiveRenderScaleEnabled;
     metrics.shardsTotal = this.physics.shardCount;
     metrics.shardsDetached = this.physics.detachedCount;
     metrics.particleCount = this.physics.particleCount;
@@ -657,7 +738,10 @@ export class Game {
       return;
     }
     // First gesture must reach resume()/unlock synchronously inside this call stack.
-    if (sample.phase === 'down') this.audio.onUserGesture();
+    if (sample.phase === 'down') {
+      this.audio.onUserGesture();
+      this.metrics.audioBackend = this.audio.backendLabel;
+    }
     const nowMs = perfNow();
 
     // A touch captured by the HUD/drawer is drained here and never reaches the bag.
@@ -786,7 +870,7 @@ export class Game {
   private applyViewport(viewport: ViewportMetrics): void {
     this.viewport = viewport;
     const metrics = this.metrics;
-    const ratio = renderDprFor(viewport.pixelRatio, QUALITY_PROFILES[this.qualityTier]);
+    const ratio = this.currentRenderDpr();
     metrics.width = viewport.width;
     metrics.height = viewport.height;
     this.stageRenderer.applySize(viewport.width, viewport.height, ratio);
@@ -794,6 +878,10 @@ export class Game {
     metrics.drawingBufferWidth = canvas.width;
     metrics.drawingBufferHeight = canvas.height;
     metrics.pixelRatio = this.stageRenderer.renderer.getPixelRatio();
+    metrics.effectiveRenderDpr = metrics.pixelRatio;
+    metrics.renderScale = this.adaptiveRenderScaleEnabled ? RENDER_SCALE_STEPS[this.renderScaleIndex]! : 1;
+    metrics.adaptiveRenderScale = this.adaptiveRenderScaleEnabled;
+    metrics.qualityTier = this.qualityTier;
     this.bagRenderer.resize(
       canvas.width,
       canvas.height,

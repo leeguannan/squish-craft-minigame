@@ -99,6 +99,12 @@ export interface GameRecorderBridge {
   onStop(listener: (videoPath: string) => void): () => void;
 }
 
+/** Coarse device hints for adaptive render scale; every field is optional. */
+export interface DeviceProfile {
+  readonly deviceMemory?: number;
+  readonly hardwareConcurrency?: number;
+}
+
 export interface IPlatformBridge {
   readonly target: PlatformTarget;
   readonly capabilities: PlatformCapabilities;
@@ -107,6 +113,8 @@ export interface IPlatformBridge {
   createCanvas(options?: CanvasOptions): CanvasSurface;
   /** Logical CSS-like dimensions plus device pixel ratio and safe-area insets. */
   getViewport(): ViewportMetrics;
+  /** Optional device capability hints used by the adaptive DPR controller. */
+  getDeviceProfile?(): DeviceProfile;
   /** Host-native audio context object, or null for reduced/fallback paths. */
   createAudioContext(): unknown | null;
   /** Returns false when haptics are unavailable; never throws. */

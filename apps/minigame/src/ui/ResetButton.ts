@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { IPlatformBridge } from '@squish-craft/platform-adapters';
+import { resetButtonCssRect } from './hitGeometry';
 
 interface ButtonCanvas {
   width: number;
@@ -170,20 +171,18 @@ export class ResetButton {
   resize(cssWidth: number, cssHeight: number, safeBottom = 0): void {
     const width = Math.max(1, cssWidth);
     const height = Math.max(1, cssHeight);
-    const buttonWidth = Math.min(132, Math.max(110, width * 0.28));
-    const buttonHeight = buttonWidth * (ART_HEIGHT / ART_WIDTH);
-    const marginBottom = Math.max(width <= 640 ? 18 : 26, safeBottom + 12);
-    const cx = width * 0.5;
-    const cy = height - marginBottom - buttonHeight * 0.5;
+    const rect = resetButtonCssRect(width, height, safeBottom);
+    const cx = rect.x + rect.w * 0.5;
+    const cy = rect.y + rect.h * 0.5;
     const ndcX = (cx / width) * 2 - 1;
     const ndcY = 1 - (cy / height) * 2;
     this.mesh.position.set(ndcX, ndcY, 0);
-    this.mesh.scale.set(buttonWidth / width, buttonHeight / height, 1);
+    this.mesh.scale.set(rect.w / width, rect.h / height, 1);
     this.mesh.updateMatrixWorld();
     this.centerNx = cx / width;
     this.centerNy = cy / height;
-    this.halfNx = buttonWidth / (2 * width);
-    this.halfNy = buttonHeight / (2 * height);
+    this.halfNx = rect.w / (2 * width);
+    this.halfNy = rect.h / (2 * height);
   }
 
   /** Coordinates are the bridge's top-left-origin normalised touch coordinates. */

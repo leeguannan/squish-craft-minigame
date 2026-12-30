@@ -4,6 +4,7 @@ import type {
   BridgeCreateOptions,
   CanvasOptions,
   CanvasSurface,
+  DeviceProfile,
   FrameCallback,
   GameRecorderBridge,
   HapticStrength,
@@ -134,6 +135,18 @@ export class WebBridge implements IPlatformBridge {
       safeAreaTop: 0,
       safeAreaBottom: 0,
     };
+  }
+
+  getDeviceProfile(): DeviceProfile {
+    const nav = this.nav as
+      | (Navigator & { deviceMemory?: number; hardwareConcurrency?: number })
+      | undefined;
+    const profile: { deviceMemory?: number; hardwareConcurrency?: number } = {};
+    if (typeof nav?.deviceMemory === 'number' && nav.deviceMemory > 0) profile.deviceMemory = nav.deviceMemory;
+    if (typeof nav?.hardwareConcurrency === 'number' && nav.hardwareConcurrency > 0) {
+      profile.hardwareConcurrency = nav.hardwareConcurrency;
+    }
+    return profile;
   }
 
   createAudioContext(): unknown | null {

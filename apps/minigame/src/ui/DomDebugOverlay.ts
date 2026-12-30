@@ -32,6 +32,8 @@ export class DomDebugOverlay {
   private readonly stepValue: HTMLElement;
   private readonly drawValue: HTMLElement;
   private readonly shardValue: HTMLElement;
+  private readonly audioValue: HTMLElement;
+  private readonly renderValue: HTMLElement;
   private readonly coachTitle: HTMLElement;
   private readonly coachStep: HTMLElement;
   private readonly coachProgress: HTMLElement;
@@ -49,7 +51,7 @@ export class DomDebugOverlay {
     brand.append(element('span', 'brand__mark', '捏'));
     const brandCopy = element('div');
     brandCopy.append(
-      element('p', 'brand__eyebrow', 'SQUISHCRAFT · M3 LIVE'),
+      element('p', 'brand__eyebrow', 'SQUISHCRAFT · M4 LIVE'),
       element('h1', 'brand__title', '捏捏工坊'),
       element('p', 'brand__sub', 'BAG COLLECTION · DIY · ASMR'),
     );
@@ -62,6 +64,8 @@ export class DomDebugOverlay {
     this.stepValue = telemetryRow(telemetry, 'PHYSICS');
     this.drawValue = telemetryRow(telemetry, 'DRAW CALLS');
     this.shardValue = telemetryRow(telemetry, 'SHELL');
+    this.audioValue = telemetryRow(telemetry, 'AUDIO');
+    this.renderValue = telemetryRow(telemetry, 'RENDER');
     top.append(telemetry);
 
     // A quiet, changing coach line sits above the in-canvas reset pill.
@@ -100,10 +104,14 @@ export class DomDebugOverlay {
     this.root.dataset.quality = m.qualityTier;
     this.fpsValue.textContent = m.fps > 0 ? m.fps.toFixed(1) : '采样中';
     this.fpsValue.classList.toggle('telemetry__value--good', m.fps >= 58);
-    this.frameValue.textContent = m.fps > 0 ? `${m.frameMsAvg.toFixed(2)} ms` : '—';
+    this.frameValue.textContent = m.fps > 0 ? `${m.frameMsAvg.toFixed(2)} ms · p50 ${m.frameTimeP50Ms.toFixed(1)} / p95 ${m.frameTimeP95Ms.toFixed(1)}` : '—';
     this.stepValue.textContent = m.fps > 0 ? `${m.physicsStepMsAvg.toFixed(2)} ms · ${m.gridColumns}×${m.gridRows} ${m.qualityTier === 'high' ? 'H' : 'M'}` : '—';
     this.drawValue.textContent = m.drawCalls > 0 ? `${m.drawCalls} · ${m.triangles} tris` : '—';
     this.shardValue.textContent = `${m.shardsDetached} / ${m.shardsTotal}`;
+    this.audioValue.textContent = m.audioBackend;
+    const buffer = this.root.dataset.buffer = `${m.drawingBufferWidth}×${m.drawingBufferHeight}`;
+    this.renderValue.dataset.buffer = buffer;
+    this.renderValue.textContent = `${m.effectiveRenderDpr.toFixed(2)}× DPR · ${m.qualityTier === 'high' ? 'H' : 'M'}${m.adaptiveRenderScale ? ` · scale ${m.renderScale.toFixed(2)}` : ' · 固定 DPR'}`;
 
     let maxMix = 0;
     const mix = this.game.physics.mix;
